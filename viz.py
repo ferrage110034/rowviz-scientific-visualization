@@ -81,17 +81,51 @@ def _qq_ctx(rows, field, unit):
             'source_note': f'standardised sample quantiles of "{field}"'}
 
 
-def _box_ctx(rows, field, by, unit):
+def _box_ctx(rows, field, by, unit, test=None):
     groups = {}
     for r in rows:
         key = '(missing)' if r[by] is None else str(r[by])
         groups.setdefault(key, []).append(r[field])
     order = sorted(groups)
+    caption = (f'{field}' + (f' ({unit})' if unit else '') + f' by {by}; '
+               f'box=IQR, whiskers=1.5xIQR, triangle=mean.')
+    # Significance brackets: only real pairwise p-values on THESE groups produce a
+    # bracket. An omnibus p-value belongs to no pair, so it stays in the caption.
+    sig = []
+    for pair in ((test or {}).get('pairwise') or []):
+        p = pair.get('p_value')
+        if p is None or pair.get('a') not in groups or pair.get('b') not in groups:
+            continue
+        sig.append({'a': pair['a'], 'b': pair['b'], 'p': p,
+                    'test': pair.get('method') or (test or {}).get('method')})
+    if sig:
+        caption += f' Brackets: {len(sig)} pairwise comparison(s) with p-values.'
+    if test and test.get('method'):
+        # Bind the figure to the actual test that was run, so caption and stats agree.
+        extra = [f"{test['method']} on this figure's groups"]
+        if test.get('p_value') is not None:
+            extra.append(f"p={_fmt_p(test['p_value'])}")
+        if test.get('effect_size') and test.get('effect_value') is not None:
+            extra.append(f"{test['effect_size']}={test['effect_value']:.3f}")
+        caption += ' Test: ' + ', '.join(extra) + '.'
     return {'field': field, 'unit': unit or '', 'by': by,
             'groups': [{'label': k, 'values': groups[k]} for k in order],
-            'caption': f'{field}' + (f' ({unit})' if unit else '') + f' by {by}; '
-                       f'box=IQR, whiskers=1.5xIQR, triangle=mean.',
+            'significance': sig,
+            'caption': caption,
             'source_note': f'grouped from clean.csv "{field}" by "{by}"'}
+
+
+def _fmt_p(p):
+    """Format a p-value the way a reader expects, without over-claiming precision."""
+    try:
+        p = float(p)
+    except (TypeError, ValueError):
+        return 'NA'
+    if p < 1e-16:
+        return '<1e-16'
+    if p < 0.001:
+        return f'{p:.2e}'
+    return f'{p:.4f}'
 
 
 def _scatter_ctx(rows, x, y, group, xu, yu, trend=True):
@@ -126,8 +160,11 @@ def _corr_heatmap_ctx(rows, corr_matrix):
     fields = corr_matrix['fields']
     matrix = corr_matrix['matrix']
     return {'matrix': matrix, 'xlabels': fields, 'ylabels': fields,
-            'vmin': -1.0, 'vmax': 1.0, 'cbar_label': 'Pearson r', 'x_title': '', 'y_title': '',
-            'caption': 'Pearson correlation matrix; colour scale -1..+1; diagonal is 1.',
+            'vmin': -1.0, 'vmax': 1.0, 'diverging': True,
+            'cbar_label': 'Pearson r', 'x_title': '', 'y_title': '',
+            'title': 'Pearson correlation matrix',
+            'caption': 'Pearson correlation matrix; diverging colour scale -1 (blue) '
+                       '.. 0 (white) .. +1 (red); diagonal is 1.',
             'source_note': 'pairwise complete observations'}
 
 
@@ -162,7 +199,7 @@ def _corr_matrix(clean, numeric):
 # ---------------------------------------------------------------------------
 
 def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
-                   case_id):
+                   case_id, tests=None):
     """Create publication figures + figure_manifest.json + figures_report.md.
 
     Returns (manifest_list, diagnostics). Never raises for a single failed figure;
@@ -171,6 +208,12 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
     numeric = list(cfg['numeric'])
     units = cfg.get('units', {}) or {}
     group = cfg.get('group')
+    # index computed tests by (field, by) so a box figure can cite its own test
+    test_by_field = {}
+    for t in (tests or []):
+        if not isinstance(t, dict):
+            continue
+        test_by_field[(t.get('field'), t.get('by'))] = t
     cat_fields = list(dict.fromkeys(list(cfg.get('categorical', [])) +
                                     ([group] if group else [])))
     # categorical summaries already computed; index by field
@@ -186,7 +229,8 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
     if group and group in cat_by_field and cat_by_field[group]['distinct'] <= 12:
         for col in numeric:
             plan.append((f'box_{col}_by_{group}', 'box',
-                         _box_ctx(clean, col, group, units.get(col))))
+                         _box_ctx(clean, col, group, units.get(col),
+                                  test=test_by_field.get((col, group)))))
     # scatter for strongest pairs (cap at 4)
     for x, y in corr_pairs[:4]:
         plan.append((f'scatter_{x}_vs_{y}', 'scatter',
