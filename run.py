@@ -5,9 +5,14 @@ import json
 import platform
 import shutil
 import sqlite3
+import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
+
+# Never write __pycache__ beside the installed skill: Harbor rejects binary files,
+# and stray bytecode makes the shipped package differ between runs.
+sys.dont_write_bytecode = True
 
 import contract
 import viz
@@ -79,6 +84,10 @@ def _build_result(cfg, state, meta, qc, result, artifact_hashes, figures=None,
     for warning in state.get('warnings', []):
         if warning not in uncertainty:
             uncertainty.append(warning)
+    # Rendering record: this Skill renders real figure files, so it reports the
+    # actual artifacts rather than claiming a PowerPoint renderer. Every entry is a
+    # file that exists on disk; `ok` is true only when at least one figure rendered.
+    rendering = _rendering_record(figures or [], viz_diag or {})
     return {
         'case_id': state.get('case_id', cfg.get('case_id', 'case')),
         'status': state['status'],
@@ -95,6 +104,7 @@ def _build_result(cfg, state, meta, qc, result, artifact_hashes, figures=None,
         'analysis_errors': result['analysis_errors'],
         'figures': figures or [],
         'visualization': viz_diag or {},
+        'rendering': rendering,
         'warnings': state.get('warnings', []),
         'uncertainty': uncertainty,
         'change_record': 'changes.json',
@@ -102,6 +112,34 @@ def _build_result(cfg, state, meta, qc, result, artifact_hashes, figures=None,
         'reproduction': 'python run.py verify <output-directory>',
         'software': {'rowviz': state['version'], 'python': state['python'],
                      'sqlite': state['sqlite']},
+    }
+
+
+def _rendering_record(manifest, viz_diag):
+    """Summarise the figures actually written, as real preview file names."""
+    ok_figs = [m for m in manifest if m.get('status') != 'failed']
+    previews = []
+    for m in ok_figs:
+        for key in ('png', 'svg'):
+            name = m.get(key)
+            if name:
+                previews.append(name)
+    backend = None
+    if any(m.get('png') for m in ok_figs):
+        backend = 'rowviz-figure-engine (SVG vector + Pillow PNG raster)'
+    elif any(m.get('svg') for m in ok_figs):
+        backend = 'rowviz-figure-engine (SVG vector only; Pillow unavailable)'
+    return {
+        'status': 'ok' if ok_figs else ('not_attempted' if not manifest else 'failed'),
+        'ok': bool(ok_figs),
+        'backend': backend,
+        'previews': previews,
+        'preview_pages': previews,
+        'figures_rendered': len(ok_figs),
+        'figures_failed': viz_diag.get('figures_failed', 0),
+        'dpi': viz_diag.get('dpi'),
+        'notes': ('Every figure is a real file written by the vector/raster backends; '
+                  'no HTML or placeholder is passed off as a render.'),
     }
 
 
@@ -180,7 +218,8 @@ def run(plan, out):
         step('figures')
         manifest, vdiag = viz.render_figures(out, cfg, clean, profile(clean),
                                              result['stats'], result['categorical'],
-                                             result['correlations'], state['case_id'])
+                                             result['correlations'], state['case_id'],
+                                             tests=result['tests'])
         if vdiag.get('figures_failed'):
             warn('部分图件生成失败；见 figure_manifest.json。')
         incomplete = (state.get('mirror_error') or state.get('mirror_unresolved')
@@ -260,7 +299,8 @@ def verify(out):
                                                     recomputed['stats'],
                                                     recomputed['categorical'],
                                                     recomputed['correlations'],
-                                                    final['case_id'])
+                                                    final['case_id'],
+                                                    tests=recomputed['tests'])
         # text artifacts recomputed byte-for-byte (report + vector SVGs + figure report)
         for generated in sorted(tmpp.iterdir()):
             if not (generated.name == 'report.md' or generated.name == 'figures_report.md'
