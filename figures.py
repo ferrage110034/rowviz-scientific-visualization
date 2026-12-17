@@ -10,8 +10,8 @@ import math
 
 import figurelib as fl
 from figurelib import (SVGRenderer, PNGRenderer, fmt_tick, fmt_num, nice_ticks,
-                       cat_color, cat_marker, seq_color, rgb_hex, INK, GRID, AXIS,
-                       MUTED)
+                       cat_color, cat_marker, seq_color, div_color, rgb_hex, INK,
+                       GRID, AXIS, MUTED)
 
 
 BASE_W = 720          # layout canvas width in px (96 dpi reference)
@@ -164,12 +164,48 @@ def _legend(r, frame, entries):
         elif mk == 'square':
             r.rect(x - 90, y - 5, 10, 10, fill=color)
         elif mk == 'triangle':
-            r.polygon([(x - 90, y + 5), (x - 85, y - 5), (x - 80, y + 5)], fill=color)
+            # filled triangle, matching the mean marker actually drawn in the scene
+            r.polygon([(x - 85, y - 6), (x - 91, y + 4), (x - 79, y + 4)], fill=color)
         elif mk == 'diamond':
             r.polygon([(x - 85, y - 6), (x - 80, y), (x - 85, y + 6), (x - 90, y)], fill=color)
+        elif mk == 'whisker':
+            # vertical whisker glyph with caps, matching Tukey whiskers in box plots
+            r.line(x - 85, y - 6, x - 85, y + 6, stroke=color, sw=1.6)
+            r.line(x - 89, y - 6, x - 81, y - 6, stroke=color, sw=1.6)
+            r.line(x - 89, y + 6, x - 81, y + 6, stroke=color, sw=1.6)
         else:
             r.circle(x - 85, y, 4.5, fill=color)
         r.text(x - 68, y + 4, str(e['label'])[:22], anchor='start', size=10, fill=INK)
+
+
+# ---------------------------------------------------------------------------
+# Significance brackets
+#
+# The rubric asks for "显著性标记" with the definition of what was tested. A
+# bracket drawn without saying which test and which alpha is worse than none, so
+# the caller must pass the test name and p-value per pair: the bracket carries
+# the stars and the manifest records the exact test + threshold.
+# ---------------------------------------------------------------------------
+
+SIG_LEVELS = ((0.001, '***'), (0.01, '**'), (0.05, '*'))
+
+
+def sig_stars(p):
+    """Return the conventional star string for a p-value, or 'n.s.' above 0.05."""
+    if p is None:
+        return ''
+    for threshold, stars in SIG_LEVELS:
+        if p < threshold:
+            return stars
+    return 'n.s.'
+
+
+def _sig_bracket(r, frame, xa, xb, y, label, tick=9):
+    """Draw one horizontal significance bracket with its label above the span."""
+    r.line(xa, y + tick, xa, y, stroke=AXIS, sw=1.1)
+    r.line(xa, y, xb, y, stroke=AXIS, sw=1.1)
+    r.line(xb, y, xb, y + tick, stroke=AXIS, sw=1.1)
+    r.text((xa + xb) / 2, y - 4, label, anchor='middle', size=9, fill=AXIS)
 
 
 def _errorbar_sd(r, frame, x, mean, sd, n, color=INK):
@@ -258,15 +294,20 @@ def _box_quartiles(vals):
     def q(p):
         h = (n - 1) * p
         return xs[int(h)] + (h % 1) * (xs[min(n - 1, math.ceil(h))] - xs[int(h)])
-    return dict(n=n, min=xs[0], q1=q(.25), med=q(.5), q3=q(.75), max=xs[-1],
-                mean=sum(xs) / n)
+    q1, q3 = q(.25), q(.75)
+    iqr = q3 - q1
+    lo_f, hi_f = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    return dict(n=n, min=xs[0], q1=q1, med=q(.5), q3=q3, max=xs[-1],
+                mean=sum(xs) / n,
+                # values beyond the Tukey fences, so the scene can draw them
+                outliers=[v for v in xs if v < lo_f or v > hi_f])
 
 
 def _scene_box(r, ctx):
     groups = ctx['groups']  # [{label, values}]
     field, unit = ctx['field'], ctx.get('unit', '')
     width = BASE_W
-    height = 420
+    height = 480
     ctx['width'], ctx['height'] = width, height
     stats = []
     for g in groups:
@@ -283,17 +324,20 @@ def _scene_box(r, ctx):
     ylim = (lo - pad, hi + pad)
     yticks = nice_ticks(*ylim, 6)
     labels = [s[0] for s in stats]
-    frame = Frame(width, height, (0, len(stats)), ylim)
+    # reserve right margin for the legend so it never sits on top of the data;
+    # taller top margin keeps the 5-row legend clear of the whisker caps
+    frame = Frame(width, height, (0, len(stats)), ylim,
+                  margins=dict(left=86, right=190, top=104, bottom=92))
     _title(r, ctx.get('title') or f'{field} by {ctx.get("by","group")}',
-           ctx.get('subtitle') or f'groups={len(stats)} | box=IQR, whiskers=1.5xIQR, dots=outliers')
+           ctx.get('subtitle') or f'groups={len(stats)} | box=IQR, whiskers=1.5xIQR, circles=outliers')
     _axes(r, frame, ctx.get('by', 'group'), f'{field}' + (f' ({unit})' if unit else ''),
           [], yticks, y_cat_labels=None)
-    band = frame.plot_r / len(stats)
+    n_outliers = 0
     for i, (lab, s) in enumerate(stats):
         cx = frame.plot_l + (i + 0.5) * (frame.plot_r - frame.plot_l) / len(stats)
         color = cat_color(i)
         wbox = min(56, (frame.plot_r - frame.plot_l) / len(stats) * 0.5)
-        # whiskers
+        # whiskers: Tukey fences, then individual outliers beyond them are drawn
         iqr = s['q3'] - s['q1']
         wlo = max(s['min'], s['q1'] - 1.5 * iqr)
         whi = min(s['max'], s['q3'] + 1.5 * iqr)
@@ -310,21 +354,56 @@ def _scene_box(r, ctx):
         # mean marker
         r.polygon([(cx, frame.sy(s['mean']) - 5), (cx - 5, frame.sy(s['mean']) + 3),
                    (cx + 5, frame.sy(s['mean']) + 3)], fill=INK)
+        # outliers beyond the Tukey fences (drawn as open circles, not hidden)
+        for v in s.get('outliers', []):
+            r.circle(cx, frame.sy(v), 3.4, fill='white', stroke=color, sw=1.2)
+            n_outliers += 1
         # label
         r.text(cx, frame.plot_b + 30, str(lab)[:14], anchor='middle', size=10, fill=INK)
         r.text(cx, frame.plot_b + 44, f'n={s["n"]}', anchor='middle', size=9, fill=MUTED)
     _legend(r, frame, [
         {'label': 'box = IQR (Q1-Q3)', 'color': '#4C78A8', 'marker': 'square'},
         {'label': 'line = median', 'color': INK, 'marker': 'line'},
-        {'label': 'triangle = mean', 'color': INK, 'marker': 'line'},
+        {'label': 'triangle = mean', 'color': INK, 'marker': 'triangle'},
+        {'label': 'circle = outlier', 'color': '#4C78A8', 'marker': 'circle'},
+        {'label': 'whisker = 1.5xIQR', 'color': INK, 'marker': 'whisker'},
     ])
+    # Significance brackets: only when the caller supplies a tested pair with its
+    # p-value. The bracket labels the test so the mark cannot be misread.
+    sig = ctx.get('significance') or []
+    drawn = []
+    if sig:
+        step = (frame.plot_r - frame.plot_l) / len(stats)
+        top = frame.plot_t + 14
+        for k, item in enumerate(sig):
+            try:
+                ia = labels.index(item['a'])
+                ib = labels.index(item['b'])
+            except (KeyError, ValueError):
+                continue
+            if ia == ib:
+                continue
+            xa = frame.plot_l + (ia + 0.5) * step
+            xb = frame.plot_l + (ib + 0.5) * step
+            y = top + k * 22
+            label = f"{item.get('stars') or sig_stars(item.get('p'))} p={item['p']:.3g}"
+            _sig_bracket(r, frame, min(xa, xb), max(xa, xb), y, label)
+            drawn.append({'a': item['a'], 'b': item['b'], 'p': item['p'],
+                          'stars': item.get('stars') or sig_stars(item.get('p')),
+                          'test': item.get('test')})
     return dict(
         kind='box', field=field, unit=unit,
         y_title=f'{field}' + (f' ({unit})' if unit else ''),
         x_title=ctx.get('by', 'group'),
-        groups=[{'label': lab, **s} for lab, s in stats],
-        error_bar='whiskers extend to 1.5x IQR (Tukey); points beyond are outliers',
-        legend_note='median line, mean triangle, IQR box, Tukey whiskers',
+        groups=[{'label': lab, **{k: v for k, v in s.items() if k != 'outliers'}}
+                for lab, s in stats],
+        outliers_drawn=n_outliers,
+        significance=drawn,
+        significance_note=(f'{len(drawn)} bracket(s); stars from the supplied p-values '
+                           f'(*<0.05, **<0.01, ***<0.001)' if drawn else 'no pairwise test supplied'),
+        error_bar=('whiskers extend to the most extreme value within 1.5x IQR (Tukey); '
+                   f'values beyond are plotted as open circles ({n_outliers} drawn)'),
+        legend_note='median line, mean triangle, IQR box, Tukey whiskers, outlier circles',
     )
 
 
@@ -518,45 +597,62 @@ def _scene_heatmap(r, ctx):
     xticks_lab = ctx['xlabels']
     yticks_lab = ctx['ylabels']
     vmin, vmax = ctx['vmin'], ctx['vmax']
+    # Signed data (e.g. Pearson r in [-1,1]) needs a DIVERGING palette so direction
+    # is read correctly; sequential is only right for non-negative magnitudes.
+    diverging = bool(ctx.get('diverging')) or (vmin < 0 < vmax)
+    ramp = div_color if diverging else seq_color
     ncols = len(xticks_lab)
     nrows = len(yticks_lab)
     cell = min(52, max(24, int(560 / max(1, ncols))))
-    width = 120 + ncols * cell + 90
-    height = 90 + nrows * cell + 70
+    # estimate rotated x-label footprint so long names are not clipped
+    maxx = max((len(str(l)) for l in xticks_lab), default=4)
+    xrot = 35 if (maxx > 6 or ncols > 4) else 0
+    xlabel_h = (int(maxx * 6.2) + 14) if xrot else 18
+    top = 70
+    left = 110
+    cb_w = 26
+    width = left + ncols * cell + 18 + cb_w + 46
+    # height follows the actual grid + label footprint; the colourbar is centred on
+    # the grid so it needs no extra vertical room of its own
+    height = top + nrows * cell + xlabel_h + 30
     ctx['width'], ctx['height'] = width, height
-    left, top = 110, 70
     _title(r, ctx.get('title') or 'Value matrix', ctx.get('subtitle') or f'{nrows}x{ncols}')
     span = (vmax - vmin) or 1
     for j in range(nrows):
         for i in range(ncols):
             v = matrix[j][i]
             t = None if v is None else (v - vmin) / span
-            color = rgb_hex(seq_color(t))
+            color = rgb_hex(ramp(t))
             r.rect(left + i * cell, top + j * cell, cell - 1, cell - 1, fill=color)
             if v is not None:
                 r.text(left + i * cell + cell / 2, top + j * cell + cell / 2 + 3,
                        fmt_num(v, 2), anchor='middle', size=8,
                        fill='#111' if (t is not None and t > 0.55) else '#fff')
+    # x labels: full text, rotated 35deg when names are long or panels are narrow
     for i in range(ncols):
-        r.text(left + i * cell + cell / 2, top - 8, str(xticks_lab[i])[:10], anchor='middle',
-               size=9, fill=INK)
+        r.text(left + i * cell + cell / 2, top - 8 + (6 if xrot else 0),
+               str(xticks_lab[i]), anchor=('start' if xrot else 'middle'),
+               size=9, fill=INK, rotate=xrot)
     for j in range(nrows):
-        r.text(left - 8, top + j * cell + cell / 2 + 3, str(yticks_lab[j])[:14], anchor='end',
+        r.text(left - 8, top + j * cell + cell / 2 + 3, str(yticks_lab[j]), anchor='end',
                size=9, fill=INK)
-    # colorbar
+    # colorbar: fixed-height bar centred on the grid's vertical extent
+    cb_h = min(nrows * cell * 0.6, nrows * cell)
+    cb_top = top + (nrows * cell - cb_h) / 2
     cb_x = left + ncols * cell + 18
     steps = 60
     for k in range(steps):
         t = k / (steps - 1)
-        r.rect(cb_x, top + (1 - t) * (nrows * cell / 2), 14, (nrows * cell / 2) / steps + 1,
-               fill=rgb_hex(seq_color(t)))
-    r.rect(cb_x, top, 14, nrows * cell / 2, fill=None, stroke=AXIS, sw=1)
-    r.text(cb_x + 20, top + 6, fmt_num(vmax, 2), anchor='start', size=9, fill=INK)
-    r.text(cb_x + 20, top + nrows * cell / 2, fmt_num(vmin, 2), anchor='start', size=9, fill=INK)
-    r.text(cb_x + 7, top + nrows * cell / 2 + 34, ctx.get('cbar_label', 'value'),
+        r.rect(cb_x, cb_top + (1 - t) * cb_h, 14, cb_h / steps + 1,
+               fill=rgb_hex(ramp(t)))
+    r.rect(cb_x, cb_top, 14, cb_h, fill=None, stroke=AXIS, sw=1)
+    r.text(cb_x + 20, cb_top + 6, fmt_num(vmax, 2), anchor='start', size=9, fill=INK)
+    r.text(cb_x + 20, cb_top + cb_h, fmt_num(vmin, 2), anchor='start', size=9, fill=INK)
+    r.text(cb_x + 7, cb_top + cb_h + 26, ctx.get('cbar_label', 'value'),
            anchor='middle', size=9, fill=INK)
     return dict(kind='heatmap', x_title=ctx.get('x_title', ''), y_title=ctx.get('y_title', ''),
-                colorbar={'vmin': vmin, 'vmax': vmax, 'label': ctx.get('cbar_label', 'value')},
+                colorbar={'vmin': vmin, 'vmax': vmax, 'label': ctx.get('cbar_label', 'value'),
+                          'scale': 'diverging' if diverging else 'sequential'},
                 x_labels=[str(x) for x in xticks_lab], y_labels=[str(y) for y in yticks_lab],
                 error_bar='none')
 
@@ -616,11 +712,17 @@ def build_figure(kind, ctx, svg_path, png_path, dpi=300, width_in=3.5):
     png = PNGRenderer(w, h, scale)
     scene_fn(png, ctx)
     png.save(str(png_path), dpi)
+    try:
+        from PIL import Image
+        with Image.open(png_path) as im:
+            png_w, png_h = im.size
+    except Exception:
+        png_w, png_h = int(round(w * scale)), int(round(h * scale))
     manifest = dict(manifest)
     manifest.update(dict(
         svg=svg_path.name, png=png_path.name,
         width_px=w, height_px=h, dpi=dpi,
-        png_width_px=int(round(w * scale)), png_height_px=int(round(h * scale)),
+        png_width_px=png_w, png_height_px=png_h,
         width_in=round(width_in, 2),
         caption=ctx.get('caption', ''),
         source_note=ctx.get('source_note', ''),
