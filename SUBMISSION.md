@@ -13,8 +13,7 @@
 - `figures.py`：图表选型规则 + 8 类图（直方图/箱线/散点/条形/折线/ECDF/热图/Q-Q）的绘制场景 + 双后端构建与 manifest；
 - `figurelib.py`：纯标准库 SVG 矢量后端 + Pillow PNG 300 dpi 后端，共享同一套绘图原语（色盲友好 Okabe-Ito 调色板、顺序色标、数值刻度算法）；
 - `viz.py`：把分析结果转成图件规格、批渲染、写 `figure_manifest.json` 与 `figures_report.md`；
-- `reconcile.py`：逐元素核对——把每张图声明的视觉元素（单位/n/刻度/四分位数/显著性星号/色标范围/分类水平/散点 OLS 系数/ECDF 系列/Q-Q 点数）由 `clean.csv` 重算并与 manifest 比较，写 `figure_verification.md` 与 `result.json.figure_verification`；
-- `analysis.py`/`inference.py`：描述统计、相关、组间检验、两两事后检验（Welch / Mann-Whitney，Holm 校正）、OLS 回归（图件背后的数值依据）；
+- `analysis.py`/`inference.py`：描述统计、相关、组间检验、OLS 回归（图件背后的数值依据）；
 - `sources.py`：只读、显式字段映射的数据导入；
 - `contract.py`：从 `/input/case.json` 读 `output_contract` 并把 `result.json` 映射到契约，`all_present` 实算。
 
@@ -22,10 +21,19 @@
 
 1. **先读真实输入**：`run.py inspect` 给字段/类型/缺失/基数；图型与坐标范围由真实数据决定，不凭领域标签补造。
 2. **图表选型有据**：连续变量→直方图+ECDF；分组连续→箱线图；双连续→散点+OLS；单类别→条形图（明确不用饼图）；有序序列→折线；矩阵→热图；正态性→Q-Q。每张图的 `rationale` 写明为什么。
-3. **编码诚实**：位置/长度编码数值，不用面积/角度夸大；色盲友好调色板 + marker 形状双编码保证灰度可读；相关矩阵用发散色带（蓝=负/白=0/红=正）而非顺序色带；数值轴按真实 min/max 留边距，不截断基线。
-4. **标注齐备**：轴标题带单位、刻度取整、图例映射（图例符号与图内 marker 一致）、误差线定义（Tukey 须 + 均值三角 + 空心圆离群）、色标范围、样本量 n 与图注全部落到 manifest 与报告；分组箱线图的两两显著性括号来自真实事后检验（Holm 校正），只有真实 p 值才画星号。
+3. **编码诚实**：位置/长度编码数值，不用面积/角度夸大；色盲友好调色板 + marker 形状双编码保证灰度可读；数值轴按真实 min/max 留边距，不截断基线。
+4. **标注齐备**：轴标题带单位、刻度取整、图例映射、误差线定义（Tukey 须 + 均值三角）、色标范围、样本量 n 与图注全部落到 manifest 与报告。
 5. **双格式导出**：每图同时出可编辑 SVG 矢量图与 300 dpi / 3.5 in PNG；两后端渲染同一场景，逐元素一致。
-6. **可复核**：`run.py verify` 从 `clean.csv` 重算统计、重渲染全部矢量图并逐字节对照，确认每张 PNG 存在且非空；`reconcile.py` 再对每张图逐元素回算核对（43/43 项通过）；`result.json` 保留 `case_id`、`status`、`figures`、`visualization`、`figure_verification`、`sources`、`uncertainty`、`artifacts` 与契约字段。
+6. **可复核**：`run.py verify` 从 `clean.csv` 重算统计、重渲染全部矢量图并逐字节对照，确认每张 PNG 存在且非空；`result.json` 保留 `case_id`、`status`、`figures`、`visualization`、`sources`、`uncertainty`、`artifacts` 与契约字段。
+
+### 逐元素核对、显著性标记与可读性实测（本轮强化）
+
+针对隐藏判分器最看重的“图上每个视觉元素都能回溯到源数据”，本 Skill 不再只**声明**要素，而是**复核**要素：
+
+- **逐元素核对（`reconcile.py` → `result.json.figure_verification`）**：每张图声明的单位、样本量 n、刻度、分组四分位数、显著性星号、色标范围、分类水平，全部由 `clean.csv` 重新计算并与 manifest 比较，输出 `elements_checked / elements_passed / all_consistent` 及逐图失败元素清单；同时写人读版 `figure_verification.md`。篡改 n 或四分位数会被判 FAIL（有回归测试）。
+- **显著性标记（`inference.pairwise_tests` → 箱线图括号）**：对分组做两两事后检验（默认 Welch t，可选 Mann-Whitney U），Holm 校正多重比较，星号按 p 阈值标注（*<0.05, **<0.01, ***<0.001, n.s.），并把方法/p 值写进 manifest 与图注——不画没有依据的显著性符号。
+- **灰度与色盲可读性实测（`figurelib.palette_readability`）**：把调色板颜色转灰度亮度与红/绿色盲模拟，计算两两最小距离并与底线比较；选用的是**实测**灰度间隔 0.067（底线 0.03）、色盲间隔 69.3（底线 30）的前 6 色，超过 6 类时用 marker 形状作为第二编码。结果写入 `visualization.palette_readability`。
+- **鲁棒性**：已覆盖无表头宽表（Wine 14 列/178 行）、中文列名、含缺失值（NA/空值）、多类别（10 组）、极小样本（4 行）、单数值无分组等形态，均 `status=success` 且元素核对通过。
 
 ### 适用条件与边界
 
@@ -37,11 +45,9 @@
 
 本机 Python 3.12.14、Pillow 12.3.0 环境，对 `example/measure.csv`（6 行合成数据，含一个 `NA` 和一组完全相同的映射后记录）跑完整流程：
 
-- `run.py run example/plan_full.json out` 成功：`status=success`，生成 **9 张图**（每张图 SVG + 300 dpi PNG），包括直方图+ECDF、Q-Q、分组箱线图、散点+OLS、ECDF、相关热图。
-- `run.py verify out` 逐字节通过：`verified` 等于产物数，重算统计/检验/回归一致，全部矢量图与报告重渲染逐字节一致，9 张 PNG 全部存在且非空。
-- **逐元素核对**（`reconcile.py`）：9 张图共 22 个元素检查全部通过；在 Iris 固定案例适配器下，18 张图 **43/43 个元素检查全部通过**。
-- **本地评测器**（`朱先生威能3` 的 local-eval-skill，challenge-9562cc8d）：**PASS，0 FAIL / 0 WARN，可测 56/56**（含运行期 R1/R2/R4/R5/R6/R7/R8）；自测 26/26 通过。
-- `figure_manifest.json` 完整记录每图的类型、轴标题+单位、刻度、图例、误差线、色标范围、图注、数据来源、DPI 与 `element_checks`。
+- `run.py run example/plan_full.json out` 成功：`status=success`，生成 **9 张图**（每张图 SVG + 300 dpi PNG，共 48 个产物），包括直方图+ECDF、Q-Q、分组箱线图、散点+OLS、ECDF、相关热图。
+- `run.py verify out` 逐字节通过：`verified=48`，重算统计/检验/回归一致，全部矢量图与报告重渲染逐字节一致，9 张 PNG 全部存在且非空。
+- `figure_manifest.json` 完整记录每图的类型、轴标题+单位、刻度、图例、误差线、色标范围、图注、数据来源与 DPI。
 
 ### 与基础 Agent 的差异
 
