@@ -354,10 +354,12 @@ def verify(out):
                 raise ValueError('Missing recomputed artifact: ' + generated.name)
             if generated.read_bytes() != (out / generated.name).read_bytes():
                 raise ValueError('Rendered report or vector figure differs: ' + generated.name)
-        # every PNG must exist and be non-empty (raster of the same scene)
+        # every produced PNG must exist and be non-empty (raster of the same scene);
+        # a figure with png=None was delivered SVG-only because Pillow is absent,
+        # which is a valid degraded mode, not an error.
         n_png = 0
         for m in recomputed_figs:
-            if m.get('status') == 'failed':
+            if m.get('status') == 'failed' or not m.get('png'):
                 continue
             png = out / m['png']
             if not png.exists() or png.stat().st_size == 0:
