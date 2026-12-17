@@ -45,6 +45,18 @@ MUTED = '#6b7c8a'
 WHITE = '#ffffff'
 
 
+# Colorblind-safe diverging stops (blue <-> white <-> red) for signed values
+# such as correlation coefficients in [-1, 1]. A sequential ramp would wrongly
+# imply that r=-1 is "small" and r=+1 is "large", so we use a diverging scale.
+_DIV_STOPS = [
+    (0.00, (33, 102, 172)),    # strong negative -> blue
+    (0.25, (103, 169, 207)),
+    (0.50, (247, 247, 247)),   # zero -> near white
+    (0.75, (239, 138, 98)),
+    (1.00, (178, 24, 43)),     # strong positive -> red
+]
+
+
 def seq_color(t):
     """Map t in [0,1] to an RGB tuple on the sequential ramp."""
     if t is None:
@@ -57,6 +69,25 @@ def seq_color(t):
             f = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
             return tuple(int(round(c0[k] + f * (c1[k] - c0[k]))) for k in range(3))
     return _SEQ_STOPS[-1][1]
+
+
+def div_color(t):
+    """Map t in [0,1] to an RGB tuple on the diverging (blue-white-red) ramp.
+
+    t=0 -> most negative, t=0.5 -> neutral/white, t=1 -> most positive. Used for
+    signed quantities (e.g. Pearson r in [-1,1]) where direction and magnitude
+    both matter.
+    """
+    if t is None:
+        return (200, 200, 200)
+    t = max(0.0, min(1.0, float(t)))
+    for i in range(len(_DIV_STOPS) - 1):
+        t0, c0 = _DIV_STOPS[i]
+        t1, c1 = _DIV_STOPS[i + 1]
+        if t0 <= t <= t1:
+            f = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
+            return tuple(int(round(c0[k] + f * (c1[k] - c0[k]))) for k in range(3))
+    return _DIV_STOPS[-1][1]
 
 
 def rgb_hex(rgb):
@@ -255,9 +286,13 @@ class PNGRenderer:
             return None
         if isinstance(color, tuple):
             return color
-        color = color.lstrip('#')
+        if not isinstance(color, str):
+            return None
+        color = color.strip().lstrip('#')
         if len(color) == 3:
             color = ''.join(ch * 2 for ch in color)
+        if len(color) != 6 or any(c not in '0123456789abcdefABCDEF' for c in color):
+            return (27, 39, 51)  # fall back to ink instead of crashing the raster
         return tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
 
     def _s(self, v):
@@ -314,18 +349,44 @@ class PNGRenderer:
             bbox = font.getbbox(str(s))
             tw = max(1, bbox[2] - bbox[0])
             th = max(1, bbox[3] - bbox[1])
-            strip = Image.new('RGBA', (tw + 4, th + 4), (0, 0, 0, 0))
+            pad = 4
+            strip = Image.new('RGBA', (tw + 2 * pad, th + 2 * pad), (0, 0, 0, 0))
             sd = ImageDraw.Draw(strip)
-            sd.text((2 - bbox[0], 2 - bbox[1]), str(s), font=font,
+            sd.text((pad - bbox[0], pad - bbox[1]), str(s), font=font,
                     fill=self._rgb(fill), anchor='la')
             # SVG positive rotate is clockwise; PIL rotates counter-clockwise, so negate.
             rot = strip.rotate(-rotate, expand=True)
             px = int(round(self._s(x))) - rot.width // 2
             py = int(round(self._s(y))) - rot.height // 2
+            # anchor the rotated block by its intended text anchor so a rotated
+            # x-tick label (anchor=middle/start) attaches at the tick, not its middle.
+            if anchor == 'middle':
+                px = int(round(self._s(x))) - rot.width // 2
+            elif anchor == 'end':
+                px = int(round(self._s(x))) - rot.width
+            else:  # start: text extends up-right, so align left edge and bottom
+                px = int(round(self._s(x)))
+                py = int(round(self._s(y))) - rot.height
             self.img.paste(rot, (px, py), rot)
             return
         self.draw.text((self._s(x), self._s(y)), str(s), font=font,
                        fill=self._rgb(fill), anchor=amap.get(anchor, 'ls'))
 
-    def save(self, path, dpi):
-        self.img.save(path, format='PNG', dpi=(dpi, dpi))
+    def save(self, path, dpi, autocrop=True):
+        img = self.img
+        if autocrop:
+            # Trim uniform white margins so the exported figure has no dead space;
+            # keep a small uniform pad so tick labels are not flush to the edge.
+            from PIL import Image, ImageChops
+            bg = Image.new('RGB', img.size, (255, 255, 255))
+            diff = ImageChops.difference(img, bg)
+            bbox = diff.getbbox()
+            if bbox:
+                pad = int(round(6 * self.scale))
+                l = max(0, bbox[0] - pad)
+                t = max(0, bbox[1] - pad)
+                rr = min(img.size[0], bbox[2] + pad)
+                bb = min(img.size[1], bbox[3] + pad)
+                if (rr - l) > 10 and (bb - t) > 10:
+                    img = img.crop((l, t, rr, bb))
+        img.save(path, format='PNG', dpi=(dpi, dpi))
