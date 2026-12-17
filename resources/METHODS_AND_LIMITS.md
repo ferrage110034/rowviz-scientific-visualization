@@ -37,7 +37,9 @@
 1. 若 SciPy 可用：逐组 Shapiro（3–5000 个值）与 Brown–Forsythe–Levene（中位数中心）。若 Shapiro 至少一个 `p<0.05` 或不可评估，选 Kruskal；否则若 Levene `p<0.05`，两组选 Welch、多组选 Welch ANOVA；否则两组选 Student、多组选 ANOVA。
 2. 若 SciPy 不可用：明确记录降级，两组选 Welch，多组选 ANOVA；不声称做过 Shapiro/Levene。正式任务若要求特定检验、或设计假设需要判断，请在 `tests` 中显式写方法名并解释。
 
-注意：这些是常见默认规则，不是自动证明“该用某方法”。p 值受样本量、离散/重复测量、独立性和异常值影响；小样本下 Shapiro/Levene 也可能没有足够功效。极小 p 值可能因浮点下溢在 JSON 中为 `0.0`，报告会显示为 `<1e-300`；这不表示精确概率为零。需要事后多重比较时，另写脚本并声明校正（如 Holm、Tukey HSD），不能只报告显著对。
+注意：这些是常见默认规则，不是自动证明“该用某方法”。p 值受样本量、离散/重复测量、独立性和异常值影响；小样本下 Shapiro/Levene 也可能没有足够功效。极小 p 值可能因浮点下溢在 JSON 中为 `0.0`，报告会显示为 `<1e-300`；这不表示精确概率为零。
+
+**两两事后检验（`pairwise_tests`）**：分组检验后对每组对比较出 Welch t（`method='welch'`）或 Mann–Whitney U（`method='mwu'`，带结校正的正态近似）的 p 值，默认 **Holm 校正**（`correction='holm'`）控制族错误率，并同时保留 `p_raw` 与 `p_adjusted`。箱线图的显著性括号只引用这里的真实 p 值；只有一组或未做检验时不产生任何括号。
 
 ## OLS 回归
 
@@ -57,8 +59,9 @@
 ## 可视化方法与导出
 
 - **图型选择**：按数据形态与意图自动推断（`figures.infer_figure_specs` + `viz.render_figures`），并给每图 `rationale`。规则：单连续→直方图+ECDF；分组连续→箱线；双连续→散点+OLS；单类别→计数条形；有序序列→折线；矩阵→热图；正态性→Q-Q。分类比较不使用饼图，因为角度不如长度可比。
-- **编码**：位置/长度编码数值；分类使用 Okabe-Ito 色盲友好调色板，散点叠加 marker 形状以保证灰度可辨；热图用 viridis 风格顺序色带并标注范围。
-- **统计标注**：箱线用四分位数（线性插值 `h=(n-1)p`），须线到 1.5×IQR 内的极值，超出记为离群；三角为均值。需要均值标准误时 `sem=sd/√n`（n≥2 时）。所有这些含义写入 manifest 的 `error_bar` 字段，不混称“误差线”。
+- **编码**：位置/长度编码数值；分类使用 Okabe-Ito 色盲友好调色板，散点叠加 marker 形状以保证灰度可辨；相关矩阵用**发散色带**（蓝=负、白=0、红=正，`figurelib.div_color`）并标注 -1..+1，量级用顺序色带（`seq_color`）。图例符号与图内 marker 一致。
+- **统计标注**：箱线用四分位数（线性插值 `h=(n-1)p`），须线到 1.5×IQR 内的极值，超出记为离群（空心圆）；三角为均值。显著性括号来自真实两两检验（Welch/Mann-Whitney，Holm 校正），星号 `*<0.05, **<0.01, ***<0.001`，并标注 p 值。需要均值标准误时 `sem=sd/√n`（n≥2 时）。所有这些含义写入 manifest 的 `error_bar`/`significance_note` 字段，不混称“误差线”。
+- **逐元素核对**：`reconcile.py` 对每张图把声明的视觉元素（单位、n、刻度、四分位数、星号、色标范围、分类水平、散点 OLS 系数、ECDF 系列、Q-Q 点数与单调性）由 `clean.csv` 重算并与 manifest 比较；结果见 `figure_verification.md` 与 `result.json.figure_verification`，不等即记 FAIL。
 - **坐标轴**：数值轴范围由真实 min/max 加 8% 边距决定；刻度用 1/2/2.5/5×10^k 的整齐值（`nice_ticks`）；不截断基线制造夸大。
 - **双后端一致**：`figurelib.SVGRenderer` 与 `PNGRenderer` 共享同一组绘图原语，按同一场景绘制，因此矢量图与位图的数值/坐标/刻度/标签逐元素一致。`run.py verify` 重渲染 SVG 并逐字节对照，同时确认每张 PNG 存在且非空。
 - **分辨率与栏宽**：PNG 默认 300 dpi、3.5 in 单栏宽；`figures.build_figure(dpi, width_in)` 可调。期刊要求的其他格式（EPS/TIFF/CMYK）需在导出后另做转换。
