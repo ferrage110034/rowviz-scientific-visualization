@@ -1,0 +1,42 @@
+{
+  "dataset": "example/measure.csv (6 synthetic rows; reading has one NA; mapped rows 2 and 3 are identical)",
+  "note": "Deterministic local reproduction of the difference between a naive ad-hoc figure recipe and RowViz on the SAME data. Not a platform score. The platform runs its own base-vs-skill whiteboard on the fixed cases.",
+  "naive_baseline": {
+    "chart_for_categorical": "pie chart",
+    "error_bar": "absent",
+    "axis_units": "absent",
+    "na_handling": "cast to 0",
+    "duplicates": "kept silently",
+    "reading_n": 6,
+    "reading_mean_na_as_zero": 4.0,
+    "colorblind_check": "none",
+    "export": "screen PNG (72 dpi), no vector"
+  },
+  "rowviz": {
+    "chart_for_categorical": "sorted bar chart of counts (not pie)",
+    "error_bar": "box: Tukey 1.5xIQR whiskers + mean triangle; test: mean-diff 95% CI",
+    "axis_units": "axis titles carry units (signal (mV), time (s))",
+    "na_handling": "excluded, valid n reported",
+    "duplicates": "detected; first-only sensitivity n reported, not silently kept",
+    "reading_n_valid": 5,
+    "reading_missing": 1,
+    "reading_mean": 4.8,
+    "test_reading_by_lot": {
+      "method": "welch",
+      "p_value": 0.09880961378188179,
+      "effect_size": "cohen_d",
+      "mean_difference_ci95": [
+        -9.110887840049227,
+        1.777554506715894
+      ]
+    },
+    "colorblind_check": "Okabe-Ito palette + marker shapes (grayscale-safe)",
+    "export": "editable SVG vector + 300 dpi PNG at 3.5 in column width"
+  },
+  "observed_differences": [
+    "naive casts NA to 0 -> reading mean with n=6; RowViz excludes it -> valid n=5 and reports the missing count (sample size and center both wrong in baseline).",
+    "naive silently keeps the duplicated mapped row; RowViz reports the duplicate group and a first-only sensitivity n without deleting data.",
+    "naive draws a pie for the categorical and omits error bars/units; RowViz uses a sorted bar of counts, states the error-bar definition, and puts units on axes.",
+    "naive exports a 72 dpi screen PNG; RowViz exports editable SVG + 300 dpi PNG at a fixed column width with a colorblind-safe palette."
+  ]
+}
