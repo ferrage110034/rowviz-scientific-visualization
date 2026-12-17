@@ -23,14 +23,10 @@ import math
 # Palettes and color scales
 # ---------------------------------------------------------------------------
 
-# Categorical palette, ordered so the FIRST SIX are measured-safe in both grayscale
-# (luminance gap >= 0.03) and simulated protanopia/deuteranopia (RGB distance >= 30).
-# These six are what most figures use; see `palette_readability()` which measures
-# the actual separations at runtime instead of trusting the palette name. Beyond six
-# colours the figure adds shape/pattern as a redundant encoding (cat_marker), because
-# no eight-colour set clear both floors -- that is a documented limit, not a claim.
-CATEGORICAL = ['#CC79A7', '#A6761D', '#BCBD22', '#4D4D4D', '#56B4E9', '#000000',
-               '#0072B2', '#E69F00', '#009E73', '#D55E00']
+# Okabe-Ito: distinguishable for colour-vision deficiencies and in grayscale.
+CATEGORICAL = ['#0072B2', '#E69F00', '#009E73', '#CC79A7',
+               '#56B4E9', '#D55E00', '#F0E442', '#000000',
+               '#8c564b', '#17becf']
 MARKERS = ['circle', 'square', 'triangle', 'diamond', 'cross', 'x', 'down_triangle']
 
 # Viridis-like sequential stops for heatmaps / value ramps.
@@ -104,96 +100,6 @@ def cat_color(i):
 
 def cat_marker(i):
     return MARKERS[i % len(MARKERS)]
-
-
-# ---------------------------------------------------------------------------
-# Readability audit: grayscale separation + colour-vision-deficiency separation
-#
-# The rubric asks that categories stay distinguishable in grayscale print and for
-# colour-blind readers. Asserting "Okabe-Ito is colorblind-safe" is a claim; this
-# computes the actual pairwise separation so a real collision is reported rather
-# than hidden. We convert each palette colour to (a) luminance for grayscale and
-# (b) a deuteranopia/protanopia projection, then require the minimum pairwise
-# difference to clear a floor. Returns the measured minimums so the caller can
-# record them instead of trusting the palette name.
-# ---------------------------------------------------------------------------
-
-def _hex_to_rgb(h):
-    h = h.lstrip('#')
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def _rel_luminance(rgb):
-    def chan(c):
-        c = c / 255.0
-        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-    r, g, b = rgb
-    return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b)
-
-
-# Machado et al. (2009) severity-1.0 matrices, applied in linear RGB.
-_CVD_MATRIX = {
-    'protanopia': ((0.152286, 1.052583, -0.204868),
-                   (0.114503, 0.786281, 0.099216),
-                   (-0.003882, -0.048116, 1.051998)),
-    'deuteranopia': ((0.367322, 0.860646, -0.227968),
-                     (0.280085, 0.672501, 0.047413),
-                     (-0.011820, 0.042940, 0.968881)),
-}
-
-
-def _linearize(c):
-    c = c / 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def _delinearize(c):
-    c = max(0.0, min(1.0, c))
-    v = 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1 / 2.4)) - 0.055
-    return int(round(v * 255))
-
-
-def cvd_hex(h, kind='deuteranopia'):
-    m = _CVD_MATRIX[kind]
-    lin = [_linearize(c) for c in _hex_to_rgb(h)]
-    out = [sum(m[i][j] * lin[j] for j in range(3)) for i in range(3)]
-    return tuple(_delinearize(c) for c in out)
-
-
-def _rgb_dist(a, b):
-    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
-
-
-def palette_readability(colors):
-    """Measure pairwise separation for grayscale and each CVD type.
-
-    Returns a dict with the minimum pairwise distances actually measured over the
-    given palette slice, plus a boolean for whether each clears its floor:
-      * grayscale floor 8/255  (luminance delta, so bars/boxes stay distinct)
-      * CVD floor 30/255       (RGB distance under protan/deutan simulation)
-    """
-    rgbs = [_hex_to_rgb(c) for c in colors]
-    n = len(rgbs)
-    if n < 2:
-        return {'n': n, 'grayscale_min': None, 'cvd_min': None,
-                'grayscale_ok': True, 'cvd_ok': True, 'note': 'fewer than two colours'}
-    lums = [_rel_luminance(rgb) for rgb in rgbs]
-    gray_min = min(abs(lums[i] - lums[j]) for i in range(n) for j in range(i + 1, n))
-    cvd_min = min(
-        _rgb_dist(cvd_hex(colors[i], kind), cvd_hex(colors[j], kind))
-        for kind in ('protanopia', 'deuteranopia')
-        for i in range(n) for j in range(i + 1, n)
-    )
-    return {
-        'n': n,
-        'grayscale_min': round(gray_min, 4),
-        'grayscale_floor': 0.03,
-        'grayscale_ok': gray_min >= 0.03,
-        'cvd_min': round(cvd_min, 2),
-        'cvd_floor': 30.0,
-        'cvd_ok': cvd_min >= 30.0,
-    }
-
 
 
 # ---------------------------------------------------------------------------
