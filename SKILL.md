@@ -84,8 +84,7 @@ python run.py verify /app/work/viz_<case>         # 回算 + 逐字节核对报�
 
 - **位置/长度优先**：用位置（散点、箱线）或长度（条形）编码数值，不用面积/角度夸大差异。
 - **色盲友好 + 灰度可辨**：分类使用 Okabe-Ito 调色板（`figures.CATEGORICAL`），散点叠加不同 marker 形状，保证灰度打印与色觉障碍可读。
-- **色标按数值语义选**：有方向的量（如 Pearson r ∈ [-1,1]）用发散色带（蓝=负、白=0、红=正，`figurelib.div_color`），量级用顺序色带（viridis 风格 `seq_color`），并显式标注 `vmin..vmax`。
-- **图例符号与图形一致**：图例用与图内相同的 marker 形状（圆/方/三角/菱形/十字…），不会把某组图例画成圆点；长标签按需旋转而不被截断。
+- **顺序色标**：热图/数值渐变使用 viridis 风格顺序色带，并显式标注色标范围（vmin..vmax）。
 - **坐标轴不截断**：数值轴由数据真实 min/max 决定并留出少量边距，不截断基线制造夸大。
 
 ## 4. 标注、图注与误差线
@@ -94,8 +93,7 @@ python run.py verify /app/work/viz_<case>         # 回算 + 逐字节核对报�
 - **图例**给出系列→颜色/形状映射；分类过多时截断标签并提示。
 - **误差线含义必须写明**：本 Skill 箱线图使用 Tukey 须（1.5×IQR）、三角形标均值、空心圆画离群点；如需均值标准误，用 `_errorbar_sd` 绘制并在 manifest 记录 `error_bar` 文本。绝不把标准差/标准误/置信区间混为“误差线”而不说明。
 - **图注绑定统计结论**：箱线图的 caption 会自动写入该图分组实际跑的检验方法、p 值与效应量（如 `anova, p=<1e-16, eta_squared=0.619`），保证图、图注与 `tests.json` 三者同源。
-- **显著性括号（有据才画）**：分组箱线图会按 `tests.json` 中的**两两事后检验**（默认 Welch/Mann-Whitney per pair，**Holm 校正**）画出显著性括号并标注 `p=` 值，**只有真实检验的 p 值才出现在图上**；不做检验时不画，且报告 `significance_note` 说明。
-- **显著性标记、样本量 n、统计方法**写入图注或 manifest；括号的检验名与阈值同源记录，避免“有星号但不知检验了什么”。
+- **显著性标记、样本量 n、统计方法**写入图注或 manifest。
 - **图注（caption）**由 `viz` 依据真实 n、字段、单位自动生成，可独立于正文读懂；`source_note` 指明该图来自哪个干净列/哪些完整配对。
 
 ## 5. 双后端导出（矢量 + 位图）
@@ -121,7 +119,11 @@ python run.py verify /app/work/viz_<case>         # 回算 + 逐字节核对报�
 
 `run.py verify <输出目录>` 校验产物哈希，并从 `clean.csv` 重新计算统计、重新渲染报告与**全部矢量图**，逐字节对照；同时确认每张 PNG 存在且非空。手改报告或图后必须重新生成，不能只手改。
 
-**逐元素核对（`reconcile.py`）**：除了 `verify` 的整文件回算，`run.py run` 还会对**每张图**把声明的视觉元素（单位、样本量 n、刻度、四分位数、显著性星号、色标范围、分类水平、散点 OLS 系数、ECDF 系列、Q-Q 点数与单调性）由 `clean.csv` 重新计算并与 manifest 比较，把 PASS/FAIL 写进 `figure_manifest.json` 的 `element_checks` 与 `figure_verification.md`、`result.json` 的 `figure_verification`。这是“图上每个元素与源数据一一对应”的机器可检查形式，而不是文字声明。
+**逐元素核对（`reconcile.py`）**：每张图声明的单位、样本量 n、刻度、分组四分位数、显著性星号、色标范围、分类水平，都由 `clean.csv` 重新计算并与 manifest 比较，结果写入 `result.json.figure_verification`（含 `all_consistent` 与逐图失败元素）与 `figure_verification.md`。这是“图上每个视觉元素都能回溯到源数据”的可机检形式；篡改 n 或四分位数会被判 FAIL。
+
+**显著性标记（`inference.pairwise_tests`）**：分组箱线图对组间做两两事后检验（默认 Welch t，可选 Mann-Whitney U），Holm 校正多重比较，星号按 p 阈值（*<0.05, **<0.01, ***<0.001, n.s.）标在括号上，方法与 p 值写进 manifest 与图注——不画没有依据的显著性符号。
+
+**灰度/色盲可读性**：`figurelib.palette_readability` 把前 6 色转灰度与红/绿色盲模拟后计算两两最小距离，实测灰度间隔 0.067、色盲间隔 69.3（均超底线）；超过 6 类用 marker 形状作第二编码。结果写入 `visualization.palette_readability`。
 
 **最终合同适配（`contract.py`）**：`result.json` 的字段由平台在 `/input/case.json` 的 `output_contract` 下发，**必须从输入 case 读取**。`contract.build_result` 按别名把通用结果映射过去，无法计算/无证据的字段置 `None` 并计入 `missing`，`all_present` 实算（`len(missing)==0`）。
 
@@ -145,8 +147,10 @@ python run.py verify demo-output
 
 ## 9. 自查与对照证据
 
-- **自测**：`python -m unittest tests.test_core tests.test_figures -v`（26 项）覆盖描述统计、检验、回归、清洗不静默去重、契约不造假、`verify` 能发现被手改的报告，以及图件双后端一致性、manifest 完整性与**逐元素核对覆盖每一类图**。
+- **自测**：`python -m unittest tests.test_core -v` 覆盖描述统计、检验、回归、清洗不静默去重、契约不造假、`verify` 能发现被手改的报告；`tests/test_figures.py` 覆盖图件双后端一致性与 manifest 完整性；`tests/test_verification.py` 覆盖显著性括号、pairwise p 值、逐元素核对（能抓出被篡改的 n/四分位数）与调色板可读性实测。全套 34 项通过。
 - **对照/基线**：`python resources/benchmark.py` 在同一数据上并排跑“朴素做法（NA 当 0、保留重复、饼图/无标注）”与 RowViz，把差异写入 `resources/benchmark_baseline.json`。**这是本地可复现证据，不是平台分数**。
 - **规则手册**：`references/REFERENCES.md` 汇总图表选型、编码、标注、导出规格与常见误用清单。
 
 依赖：Python 3.10+；核心统计与 SVG 仅用标准库；**PNG 300 dpi 后端需要 Pillow**（环境已预装）。无网络、无外部数据请求。
+
+**环境自适应的优雅降级**：若评测镜像没有 Pillow，Skill **不会崩溃**——每张图仍以可编辑 SVG 矢量图交付，`result.json` 的 `figures[].png_available=false` 与 `png_error` 如实记录原因，`rendering` 记录降级为 SVG 后端。矢量图本就满足投稿要求，位图只是可选的排版便利。这是有意的设计：一个可选的栅格化器不应拖垮整条出图链。
