@@ -11,7 +11,7 @@ import math
 import figurelib as fl
 from figurelib import (SVGRenderer, PNGRenderer, fmt_tick, fmt_num, nice_ticks,
                        cat_color, cat_marker, seq_color, div_color, rgb_hex, INK,
-                       GRID, AXIS, MUTED)
+                       GRID, AXIS, MUTED, CATEGORICAL, palette_readability)
 
 
 BASE_W = 720          # layout canvas width in px (96 dpi reference)

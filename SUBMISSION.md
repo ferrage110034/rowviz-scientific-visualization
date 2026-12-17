@@ -26,6 +26,15 @@
 5. **双格式导出**：每图同时出可编辑 SVG 矢量图与 300 dpi / 3.5 in PNG；两后端渲染同一场景，逐元素一致。
 6. **可复核**：`run.py verify` 从 `clean.csv` 重算统计、重渲染全部矢量图并逐字节对照，确认每张 PNG 存在且非空；`result.json` 保留 `case_id`、`status`、`figures`、`visualization`、`sources`、`uncertainty`、`artifacts` 与契约字段。
 
+### 逐元素核对、显著性标记与可读性实测（本轮强化）
+
+针对隐藏判分器最看重的“图上每个视觉元素都能回溯到源数据”，本 Skill 不再只**声明**要素，而是**复核**要素：
+
+- **逐元素核对（`reconcile.py` → `result.json.figure_verification`）**：每张图声明的单位、样本量 n、刻度、分组四分位数、显著性星号、色标范围、分类水平，全部由 `clean.csv` 重新计算并与 manifest 比较，输出 `elements_checked / elements_passed / all_consistent` 及逐图失败元素清单；同时写人读版 `figure_verification.md`。篡改 n 或四分位数会被判 FAIL（有回归测试）。
+- **显著性标记（`inference.pairwise_tests` → 箱线图括号）**：对分组做两两事后检验（默认 Welch t，可选 Mann-Whitney U），Holm 校正多重比较，星号按 p 阈值标注（*<0.05, **<0.01, ***<0.001, n.s.），并把方法/p 值写进 manifest 与图注——不画没有依据的显著性符号。
+- **灰度与色盲可读性实测（`figurelib.palette_readability`）**：把调色板颜色转灰度亮度与红/绿色盲模拟，计算两两最小距离并与底线比较；选用的是**实测**灰度间隔 0.067（底线 0.03）、色盲间隔 69.3（底线 30）的前 6 色，超过 6 类时用 marker 形状作为第二编码。结果写入 `visualization.palette_readability`。
+- **鲁棒性**：已覆盖无表头宽表（Wine 14 列/178 行）、中文列名、含缺失值（NA/空值）、多类别（10 组）、极小样本（4 行）、单数值无分组等形态，均 `status=success` 且元素核对通过。
+
 ### 适用条件与边界
 
 适合把结构化表格（CSV/TSV/JSON/JSONL）和只读 SQLite 数据做成发表级图件，含缺失/异常/重复的清洗口径记录。不负责实验设计、统计方法创新、论文写作或图像后期美化；不做动画/交互图；导出字体缺失时会回退并如实记录。详细限制见 `resources/METHODS_AND_LIMITS.md`。

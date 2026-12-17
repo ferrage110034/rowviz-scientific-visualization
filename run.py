@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 import contract
 import viz
 from analysis import prepare, summarize
-from inference import categorical_summary, group_test, run_ols
+from inference import categorical_summary, group_test, pairwise_tests, run_ols
 from report import render
 from sources import database, dump, load, profile, project, read_json, reconcile, sha
 
@@ -37,6 +37,16 @@ def compute(rows, cfg):
                 raise ValueError('Group test needs by or plan.group')
             result = group_test(rows, field, by, spec.get('method', 'auto'))
             result['id'] = ident
+            # Pairwise post-hoc p-values feed the significance brackets on the
+            # matching box plot. Holm-corrected across the pairs; nothing is
+            # invented when there is only one group.
+            try:
+                result['pairwise'] = pairwise_tests(rows, field, by,
+                                                     correction='holm')
+            except Exception as exc:
+                result['pairwise'] = []
+                errors.append({'id': ident, 'kind': 'pairwise', 'spec': spec,
+                               'error': f'{type(exc).__name__}: {exc}'})
             tests.append(result)
         except Exception as exc:
             errors.append({'id': ident, 'kind': 'group_test', 'spec': spec,
@@ -103,6 +113,7 @@ def _build_result(cfg, state, meta, qc, result, artifact_hashes, figures=None,
         'models': result['models'],
         'analysis_errors': result['analysis_errors'],
         'figures': figures or [],
+        'figure_verification': _figure_verification(figures or []),
         'visualization': viz_diag or {},
         'rendering': rendering,
         'warnings': state.get('warnings', []),
@@ -112,6 +123,39 @@ def _build_result(cfg, state, meta, qc, result, artifact_hashes, figures=None,
         'reproduction': 'python run.py verify <output-directory>',
         'software': {'rowviz': state['version'], 'python': state['python'],
                      'sqlite': state['sqlite']},
+    }
+
+
+def _figure_verification(figures):
+    """Aggregate the per-figure element checks into one verifiable summary.
+
+    This is the machine-checkable form of "每个视觉元素与源数据一一对应": for the
+    whole deck it reports how many declared elements were reconciled against the
+    source rows and which (if any) disagreed. It is derived, never asserted.
+    """
+    total = checked = failed = 0
+    per_figure = []
+    for m in figures:
+        if m.get('status') == 'failed':
+            continue
+        ec = m.get('element_checks') or []
+        if not ec:
+            continue
+        f_ok = sum(1 for c in ec if c['ok'])
+        total += len(ec)
+        checked += f_ok
+        failed += (len(ec) - f_ok)
+        per_figure.append({'index': m.get('index'), 'kind': m.get('kind'),
+                           'file': m.get('png'), 'checks': len(ec),
+                           'passed': f_ok,
+                           'failed_elements': [c['element'] for c in ec if not c['ok']]})
+    return {
+        'method': 'each declared visual element recomputed from clean.csv and compared',
+        'elements_checked': total,
+        'elements_passed': checked,
+        'elements_failed': failed,
+        'all_consistent': failed == 0 and total > 0,
+        'per_figure': per_figure,
     }
 
 
@@ -303,7 +347,7 @@ def verify(out):
                                                     tests=recomputed['tests'])
         # text artifacts recomputed byte-for-byte (report + vector SVGs + figure report)
         for generated in sorted(tmpp.iterdir()):
-            if not (generated.name == 'report.md' or generated.name == 'figures_report.md'
+            if not (generated.name in ('report.md', 'figures_report.md', 'figure_verification.md')
                     or generated.name.endswith('.svg')):
                 continue
             if not (out / generated.name).exists():

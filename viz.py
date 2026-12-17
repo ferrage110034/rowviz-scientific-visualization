@@ -15,6 +15,7 @@ statistics skill. It:
 import math
 
 import figures as fig
+import reconcile
 from sources import dump
 
 
@@ -253,7 +254,8 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
     manifest = []
     diagnostics = {'figures_total': 0, 'figures_ok': 0, 'figures_failed': 0,
                    'errors': [], 'formats': {'svg': 0, 'png': 0},
-                   'chart_type_rationale': {}, 'dpi': 300}
+                   'chart_type_rationale': {}, 'dpi': 300,
+                   'palette_readability': fig.palette_readability(fig.CATEGORICAL[:6])}
     for idx, (stub, kind, ctx) in enumerate(plan, 1):
         safe = ''.join(ch if (ch.isalnum() or ch in '_-') else '_' for ch in stub)
         svg_name = f'fig_{idx:02d}_{safe}.svg'
@@ -264,6 +266,18 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
                                    dpi=300, width_in=3.5)
             man['index'] = idx
             man['rationale'] = _rationale(kind)
+            # Element-level reconciliation against the source rows: verify each
+            # declared visual element (unit, n, ticks, quartiles, stars, colorbar,
+            # bar levels) instead of only listing it. A failed check is recorded;
+            # it never hides the figure but does surface in the verification report.
+            try:
+                man['element_checks'] = reconcile.reconcile_figure(man, ctx, clean)
+                man['element_ok'] = reconcile.summarize(man['element_checks'])['ok']
+            except Exception as exc:  # reconciliation must never sink a figure
+                man['element_checks'] = []
+                man['element_ok'] = None
+                diagnostics['errors'].append({'figure': stub, 'kind': 'reconcile',
+                                              'error': f'{type(exc).__name__}: {exc}'})
             manifest.append(man)
             diagnostics['figures_ok'] += 1
             diagnostics['formats']['svg'] += 1
@@ -279,7 +293,38 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
 
     dump(out / 'figure_manifest.json', manifest)
     _write_report(out, case_id, manifest, diagnostics, cfg, units)
+    _write_verification(out, manifest, diagnostics)
     return manifest, diagnostics
+
+
+def _write_verification(out, manifest, diagnostics):
+    """Human-readable element-by-element reconciliation, one section per figure."""
+    lines = ['# 逐元素与源数据核对（element reconciliation）', '',
+             '每张图声明的视觉元素（单位、样本量 n、刻度、四分位数、显著性星号、色标范围、'
+             '分类水平）都由 `clean.csv` 重新计算并与 manifest 比较，而不是只做文字声明。', '']
+    total = passed = 0
+    for m in manifest:
+        if m.get('status') == 'failed':
+            continue
+        ec = m.get('element_checks') or []
+        if not ec:
+            continue
+        fok = sum(1 for c in ec if c['ok'])
+        total += len(ec)
+        passed += fok
+        mark = '✅' if fok == len(ec) else '⚠️'
+        lines.append(f"## 图 {m.get('index')} ({m.get('kind')}) — {mark} {fok}/{len(ec)}")
+        lines.append('')
+        lines.append('|元素|检查|期望|实测|结果|')
+        lines.append('|-|-|-|-|-|')
+        for c in ec:
+            res = 'PASS' if c['ok'] else 'FAIL'
+            exp = str(c.get('expected', ''))[:60].replace('|', '/')
+            obs = str(c.get('observed', ''))[:60].replace('|', '/')
+            lines.append(f"|{c['element']}|{c['check']}|{exp}|{obs}|{res}|")
+        lines.append('')
+    lines.insert(3, f'总览：{passed}/{total} 个元素通过核对。\n')
+    (out / 'figure_verification.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
 def _rationale(kind):

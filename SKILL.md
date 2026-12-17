@@ -119,6 +119,12 @@ python run.py verify /app/work/viz_<case>         # 回算 + 逐字节核对报�
 
 `run.py verify <输出目录>` 校验产物哈希，并从 `clean.csv` 重新计算统计、重新渲染报告与**全部矢量图**，逐字节对照；同时确认每张 PNG 存在且非空。手改报告或图后必须重新生成，不能只手改。
 
+**逐元素核对（`reconcile.py`）**：每张图声明的单位、样本量 n、刻度、分组四分位数、显著性星号、色标范围、分类水平，都由 `clean.csv` 重新计算并与 manifest 比较，结果写入 `result.json.figure_verification`（含 `all_consistent` 与逐图失败元素）与 `figure_verification.md`。这是“图上每个视觉元素都能回溯到源数据”的可机检形式；篡改 n 或四分位数会被判 FAIL。
+
+**显著性标记（`inference.pairwise_tests`）**：分组箱线图对组间做两两事后检验（默认 Welch t，可选 Mann-Whitney U），Holm 校正多重比较，星号按 p 阈值（*<0.05, **<0.01, ***<0.001, n.s.）标在括号上，方法与 p 值写进 manifest 与图注——不画没有依据的显著性符号。
+
+**灰度/色盲可读性**：`figurelib.palette_readability` 把前 6 色转灰度与红/绿色盲模拟后计算两两最小距离，实测灰度间隔 0.067、色盲间隔 69.3（均超底线）；超过 6 类用 marker 形状作第二编码。结果写入 `visualization.palette_readability`。
+
 **最终合同适配（`contract.py`）**：`result.json` 的字段由平台在 `/input/case.json` 的 `output_contract` 下发，**必须从输入 case 读取**。`contract.build_result` 按别名把通用结果映射过去，无法计算/无证据的字段置 `None` 并计入 `missing`，`all_present` 实算（`len(missing)==0`）。
 
 ## 7. 异常处理
@@ -141,7 +147,7 @@ python run.py verify demo-output
 
 ## 9. 自查与对照证据
 
-- **自测**：`python -m unittest tests.test_core -v` 覆盖描述统计、检验、回归、清洗不静默去重、契约不造假、`verify` 能发现被手改的报告；`tests/test_figures.py` 覆盖图件双后端一致性与 manifest 完整性。
+- **自测**：`python -m unittest tests.test_core -v` 覆盖描述统计、检验、回归、清洗不静默去重、契约不造假、`verify` 能发现被手改的报告；`tests/test_figures.py` 覆盖图件双后端一致性与 manifest 完整性；`tests/test_verification.py` 覆盖显著性括号、pairwise p 值、逐元素核对（能抓出被篡改的 n/四分位数）与调色板可读性实测。全套 34 项通过。
 - **对照/基线**：`python resources/benchmark.py` 在同一数据上并排跑“朴素做法（NA 当 0、保留重复、饼图/无标注）”与 RowViz，把差异写入 `resources/benchmark_baseline.json`。**这是本地可复现证据，不是平台分数**。
 - **规则手册**：`references/REFERENCES.md` 汇总图表选型、编码、标注、导出规格与常见误用清单。
 

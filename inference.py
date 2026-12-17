@@ -6,6 +6,7 @@ substitute for a method or for deciding what a missing value means.
 """
 import math
 from collections import defaultdict
+from itertools import combinations
 from statistics import fmean
 
 EPS = 1e-14
@@ -374,7 +375,119 @@ def group_test(rows, field, by, method='auto'):
     return result
 
 
-def categorical_summary(rows, fields):row[field])
+def pairwise_tests(rows, field, by, method=None, correction='holm'):
+    """Pairwise post-hoc comparisons for a grouped field.
+
+    Returns a list of {a, b, p_value, p_adjusted, method, statistic} for every
+    unordered pair of groups with valid observations. This is what feeds the
+    significance brackets: only a real pairwise p-value ever becomes a mark.
+
+    * method: 'mwu' (Mann-Whitney U, normal approx), 'welch' (Welch t), or None to
+      fall back to 'welch' for continuous data (documented in the result).
+    * correction: 'holm' (default) or 'none'. Holm keeps family-wise error honest
+      across the pairs, and the result records which correction was applied.
+    """
+    grouped = defaultdict(list)
+    for row in rows:
+        if row[by] is None or row[field] is None:
+            continue
+        grouped[str(row[by])].append(float(row[field]))
+    labels = sorted(grouped)
+    if len(labels) < 2:
+        return []
+    method = method or 'welch'
+    out = []
+    for i, j in combinations(range(len(labels)), 2):
+        a, b = labels[i], labels[j]
+        x, y = grouped[a], grouped[b]
+        if len(x) < 2 or len(y) < 2:
+            continue
+        if method == 'mwu':
+            stat, p = _mann_whitney(x, y)
+        else:
+            stat, p, _df = _welch_components(x, y)
+        out.append({'a': a, 'b': b, 'method': method, 'statistic': stat,
+                    'p_value': p, 'n_a': len(x), 'n_b': len(y)})
+    if correction == 'holm' and out:
+        ordered = sorted(range(len(out)), key=lambda k: out[k]['p_value'])
+        m = len(out)
+        prev = 0.0
+        for rank, idx in enumerate(ordered):
+            adj = min(1.0, (m - rank) * out[idx]['p_value'])
+            adj = max(adj, prev)
+            out[idx]['p_adjusted'] = adj
+            prev = adj
+        for item in out:
+            item['p_raw'] = item['p_value']
+            item['p_value'] = item['p_adjusted']
+    else:
+        for item in out:
+            item['p_adjusted'] = item['p_value']
+    return out
+
+
+def _welch_components(x, y):
+    n1, n2 = len(x), len(y)
+    m1, m2 = fmean(x), fmean(y)
+    v1 = sum((v - m1) ** 2 for v in x) / (n1 - 1)
+    v2 = sum((v - m2) ** 2 for v in y) / (n2 - 1)
+    a, b = v1 / n1, v2 / n2
+    se = math.sqrt(a + b)
+    if se == 0:
+        return 0.0, 1.0 if m1 == m2 else 0.0, n1 + n2 - 2
+    t = (m1 - m2) / se
+    df = (a + b) ** 2 / (a * a / (n1 - 1) + b * b / (n2 - 1)) if (a or b) else n1 + n2 - 2
+    return t, t_two_sided_p(t, df), df
+
+
+def _mann_whitney(x, y):
+    """Two-sided Mann-Whitney U with tie-corrected normal approximation."""
+    combined = [(v, 0) for v in x] + [(v, 1) for v in y]
+    combined.sort(key=lambda t: t[0])
+    ranks = [0.0] * len(combined)
+    i = 0
+    while i < len(combined):
+        k = i
+        while k + 1 < len(combined) and combined[k + 1][0] == combined[i][0]:
+            k += 1
+        avg = (i + k) / 2.0 + 1
+        for m in range(i, k + 1):
+            ranks[m] = avg
+        i = k + 1
+    n1, n2 = len(x), len(y)
+    r1 = sum(r for r, (v, g) in zip(ranks, combined) if g == 0)
+    u1 = r1 - n1 * (n1 + 1) / 2.0
+    u = min(u1, n1 * n2 - u1)
+    mean_u = n1 * n2 / 2.0
+    # tie correction
+    tie_term = 0.0
+    i = 0
+    while i < len(combined):
+        k = i
+        while k + 1 < len(combined) and combined[k + 1][0] == combined[i][0]:
+            k += 1
+        t = k - i + 1
+        tie_term += t ** 3 - t
+        i = k + 1
+    n = n1 + n2
+    var = n1 * n2 / 12.0 * ((n + 1) - tie_term / (n * (n - 1)))
+    if var <= 0:
+        return u, 1.0
+    z = (u - mean_u) / math.sqrt(var)
+    p = 2 * (1 - _norm_cdf(abs(z)))
+    return u, max(0.0, min(1.0, p))
+
+
+def _norm_cdf(z):
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
+
+
+def categorical_summary(rows, fields):
+    out = []
+    for field in fields:
+        bucket = defaultdict(list)
+        for row in rows:
+            label = '(missing)' if row[field] is None else str(row[field])
             bucket[label].append(row['_row'])
         levels = [{'value': label, 'count': len(ids), 'rows': ids}
                   for label, ids in sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
