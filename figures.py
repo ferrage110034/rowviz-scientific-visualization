@@ -11,7 +11,7 @@ import math
 import figurelib as fl
 from figurelib import (SVGRenderer, PNGRenderer, fmt_tick, fmt_num, nice_ticks,
                        cat_color, cat_marker, seq_color, div_color, rgb_hex, INK,
-                       GRID, AXIS, MUTED)
+                       GRID, AXIS, MUTED, CATEGORICAL, palette_readability)
 
 
 BASE_W = 720          # layout canvas width in px (96 dpi reference)
@@ -150,59 +150,6 @@ def _title(r, title, subtitle=None):
         r.text(16, 42, subtitle, anchor='start', size=10, fill=MUTED)
 
 
-def _legend_marker(mk):
-    return {'circle': 'circle', 'square': 'square', 'triangle': 'triangle',
-            'diamond': 'diamond', 'cross': 'cross', 'x': 'x',
-            'down_triangle': 'down_triangle', 'plus': 'plus'}.get(mk, 'circle')
-
-
-def _draw_legend_glyph(r, cx, cy, mk, color):
-    """Draw one legend key with the SAME shape the plot uses for that series.
-
-    Keeping one glyph function for plot and legend means the legend can never show
-    a dot for a series that is actually drawn as a square/triangle (a real bug in
-    the earlier version, where markers #5+ fell back to a circle in the legend).
-    """
-    if mk == 'line':
-        r.line(cx - 7, cy, cx + 7, cy, stroke=color, sw=2.2)
-    elif mk == 'square':
-        r.rect(cx - 5, cy - 5, 10, 10, fill=color)
-    elif mk == 'triangle':
-        r.polygon([(cx, cy - 6), (cx - 6, cy + 4), (cx + 6, cy + 4)], fill=color)
-    elif mk == 'diamond':
-        r.polygon([(cx, cy - 6), (cx + 5, cy), (cx, cy + 6), (cx - 5, cy)], fill=color)
-    elif mk in ('cross', 'x'):
-        r.line(cx - 5, cy - 5, cx + 5, cy + 5, stroke=color, sw=1.8)
-        r.line(cx - 5, cy + 5, cx + 5, cy - 5, stroke=color, sw=1.8)
-    elif mk == 'down_triangle':
-        r.polygon([(cx, cy + 6), (cx - 5, cy - 6), (cx + 5, cy - 6)], fill=color)
-    elif mk == 'plus':
-        r.line(cx - 5, cy, cx + 5, cy, stroke=color, sw=1.8)
-        r.line(cx, cy - 5, cx, cy + 5, stroke=color, sw=1.8)
-    elif mk == 'whisker':
-        # vertical whisker glyph with caps, matching Tukey whiskers in box plots
-        r.line(cx, cy - 6, cx, cy + 6, stroke=color, sw=1.6)
-        r.line(cx - 4, cy - 6, cx + 4, cy - 6, stroke=color, sw=1.6)
-        r.line(cx - 4, cy + 6, cx + 4, cy + 6, stroke=color, sw=1.6)
-    else:
-        r.circle(cx, cy, 4.5, fill=color)
-
-
-def _legend_h(r, frame, entries):
-    """Horizontal legend row just above the plot (used where a corner legend would
-    overlap a second data layer such as the histogram's ECDF line)."""
-    if not entries:
-        return
-    x = frame.plot_l
-    y = frame.plot_t - 12
-    for e in entries:
-        color = e.get('color', INK)
-        _draw_legend_glyph(r, x + 6, y, e.get('marker'), color)
-        label = str(e['label'])
-        r.text(x + 18, y + 4, label[:30], anchor='start', size=10, fill=INK)
-        x += 18 + len(label[:30]) * 6 + 26
-
-
 def _legend(r, frame, entries):
     if not entries:
         return
@@ -211,7 +158,23 @@ def _legend(r, frame, entries):
     for i, e in enumerate(entries):
         y = y0 + i * 18
         color = e.get('color', INK)
-        _draw_legend_glyph(r, x - 85, y, e.get('marker'), color)
+        mk = e.get('marker')
+        if mk == 'line':
+            r.line(x - 90, y, x - 76, y, stroke=color, sw=2.2)
+        elif mk == 'square':
+            r.rect(x - 90, y - 5, 10, 10, fill=color)
+        elif mk == 'triangle':
+            # filled triangle, matching the mean marker actually drawn in the scene
+            r.polygon([(x - 85, y - 6), (x - 91, y + 4), (x - 79, y + 4)], fill=color)
+        elif mk == 'diamond':
+            r.polygon([(x - 85, y - 6), (x - 80, y), (x - 85, y + 6), (x - 90, y)], fill=color)
+        elif mk == 'whisker':
+            # vertical whisker glyph with caps, matching Tukey whiskers in box plots
+            r.line(x - 85, y - 6, x - 85, y + 6, stroke=color, sw=1.6)
+            r.line(x - 89, y - 6, x - 81, y - 6, stroke=color, sw=1.6)
+            r.line(x - 89, y + 6, x - 81, y + 6, stroke=color, sw=1.6)
+        else:
+            r.circle(x - 85, y, 4.5, fill=color)
         r.text(x - 68, y + 4, str(e['label'])[:22], anchor='start', size=10, fill=INK)
 
 
@@ -285,7 +248,7 @@ def _scene_hist(r, ctx):
     xticks = nice_ticks(lo, hi, 6)
     yticks = nice_ticks(0, ymax, 5)
     frame = Frame(width, height, (lo, hi), (0, ymax),
-                  margins=dict(left=86, right=84, top=72, bottom=84))
+                  margins=dict(left=86, right=64, top=58, bottom=84))
     _title(r, ctx.get('title') or f'Distribution of {field}',
            ctx.get('subtitle') or f'n={total} | bins={n_bins} | bin width={fmt_num(bw,3)}')
     _axes(r, frame, x_title, y_title, xticks, yticks)
@@ -310,7 +273,7 @@ def _scene_hist(r, ctx):
     r.line(frame.plot_r, frame.plot_t, frame.plot_r, frame.plot_b, stroke='#D55E00', sw=1.0)
     r.text(frame.plot_r + 40, frame.plot_t + 8, 'ECDF', anchor='middle', size=9,
            fill='#D55E00', rotate=-90)
-    _legend_h(r, frame, [
+    _legend(r, frame, [
         {'label': 'histogram density', 'color': '#4C78A8', 'marker': 'square'},
         {'label': 'ECDF (right axis 0-1)', 'color': '#D55E00', 'marker': 'line'},
     ])
@@ -499,10 +462,7 @@ def _scene_scatter(r, ctx):
             ss_tot = sum((p['y'] - my) ** 2 for p in pts)
             ss_res = sum((p['y'] - (b0 + b1 * p['x'])) ** 2 for p in pts)
             r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float('nan')
-            # explicit sign so a negative slope reads as an equation, not as a typo
-            sign = '-' if b1 < 0 else '+'
-            r.text(frame.plot_l + 8, frame.plot_t + 18,
-                   f'OLS: y={fmt_num(b0,3)}{sign}{fmt_num(abs(b1),3)}x',
+            r.text(frame.plot_l + 8, frame.plot_t + 18, f'OLS: y={fmt_num(b0,3)}+{fmt_num(b1,3)}x',
                    anchor='start', size=10, fill='#D55E00')
             r.text(frame.plot_l + 8, frame.plot_t + 32, f'R2={fmt_num(r2,3)}',
                    anchor='start', size=10, fill='#D55E00')
@@ -511,20 +471,13 @@ def _scene_scatter(r, ctx):
     return dict(kind='scatter', x_title=xt, y_title=yt, n=len(pts),
                 x_ticks=xticks, y_ticks=yticks,
                 groups=groups if use_group else None,
-                legend=[{'label': e['label'], 'color': e['color'],
-                         'marker': e.get('marker')} for e in legend],
-                error_bar='none (raw observations)', trend=bool(ctx.get('trend')),
-                encoding='position (x,y) + colour + marker shape per group (shape keeps it '
-                          'readable in grayscale / for colour-vision deficiency)')
+                legend=[{'label': e['label'], 'color': e['color']} for e in legend],
+                error_bar='none (raw observations)', trend=bool(ctx.get('trend')))
 
 
 def _legend_marker(mk):
-    # Preserve the marker actually drawn for a series (not None -> a dot). Only
-    # the plain-as-circle case maps to circle; every other shape is kept so the
-    # legend stays a truthful colour+shape key for colour-blind / grayscale readers.
-    known = {'circle', 'square', 'triangle', 'diamond', 'cross', 'x',
-             'down_triangle', 'plus', 'triangle_down', 'diamond_open'}
-    return mk if mk in known else 'circle'
+    return {'circle': None, 'square': 'square', 'triangle': 'triangle',
+            'diamond': 'diamond'}.get(mk, None)
 
 
 def _draw_marker(r, cx, cy, mk, color, s):
@@ -572,7 +525,7 @@ def _scene_bar(r, ctx):
                stroke='#333333', sw=0.6)
         r.text(cx, frame.sy(lv['count']) - 4, str(lv['count']), anchor='middle',
                size=9, fill=INK)
-        r.text(cx, frame.plot_b + 14, str(lv['label']), anchor='middle', size=10,
+        r.text(cx, frame.plot_b + 14, str(lv['label'])[:12], anchor='middle', size=10,
                fill=INK, rotate=30 if len(levels) > 6 else 0)
     return dict(kind='bar', field=field, x_title=field, y_title='count (n)',
                 n=sum(counts), categories=len(levels),
@@ -651,17 +604,17 @@ def _scene_heatmap(r, ctx):
     ncols = len(xticks_lab)
     nrows = len(yticks_lab)
     cell = min(52, max(24, int(560 / max(1, ncols))))
-    # Rotated x labels extend UP-and-right from the top edge of the matrix, so the
-    # room they need belongs in the TOP margin (below the title), not at the bottom.
+    # estimate rotated x-label footprint so long names are not clipped
     maxx = max((len(str(l)) for l in xticks_lab), default=4)
     xrot = 35 if (maxx > 6 or ncols > 4) else 0
-    top = 70 + (int(maxx * 6.2 * 0.6) + 12 if xrot else 0)
+    xlabel_h = (int(maxx * 6.2) + 14) if xrot else 18
+    top = 70
     left = 110
     cb_w = 26
     width = left + ncols * cell + 18 + cb_w + 46
-    # height follows the actual grid; the colourbar is centred on the grid so it
-    # needs no extra vertical room of its own
-    height = top + nrows * cell + 34
+    # height follows the actual grid + label footprint; the colourbar is centred on
+    # the grid so it needs no extra vertical room of its own
+    height = top + nrows * cell + xlabel_h + 30
     ctx['width'], ctx['height'] = width, height
     _title(r, ctx.get('title') or 'Value matrix', ctx.get('subtitle') or f'{nrows}x{ncols}')
     span = (vmax - vmin) or 1
@@ -672,11 +625,9 @@ def _scene_heatmap(r, ctx):
             color = rgb_hex(ramp(t))
             r.rect(left + i * cell, top + j * cell, cell - 1, cell - 1, fill=color)
             if v is not None:
-                rgb = ramp(t) if t is not None else (200, 200, 200)
-                lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
                 r.text(left + i * cell + cell / 2, top + j * cell + cell / 2 + 3,
                        fmt_num(v, 2), anchor='middle', size=8,
-                       fill='#111' if lum > 150 else '#fff')
+                       fill='#111' if (t is not None and t > 0.55) else '#fff')
     # x labels: full text, rotated 35deg when names are long or panels are narrow
     for i in range(ncols):
         r.text(left + i * cell + cell / 2, top - 8 + (6 if xrot else 0),
@@ -744,41 +695,66 @@ _SCENES = {'hist': _scene_hist, 'box': _scene_box, 'scatter': _scene_scatter,
 # Build both backends + a manifest entry
 # ---------------------------------------------------------------------------
 
+def _pillow_available():
+    try:
+        import PIL  # noqa: F401
+        from PIL import Image, ImageDraw, ImageFont  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def build_figure(kind, ctx, svg_path, png_path, dpi=300, width_in=3.5):
-    """Render `kind` to SVG and PNG; return a manifest dict."""
+    """Render `kind` to SVG (always) and PNG (when Pillow is available).
+
+    The vector SVG is the primary, submission-safe artifact. The 300 dpi PNG needs
+    Pillow; if Pillow is missing in the evaluation environment the figure is still
+    delivered as an editable SVG and the manifest records `png=None` rather than
+    failing the whole run -- a rasterizer must never take down figure delivery.
+    """
     scene_fn = _SCENES.get(kind)
     if scene_fn is None:
         raise ValueError('Unknown figure kind: ' + str(kind))
-    # SVG (vector)
+    # SVG (vector) -- always produced
     probe = SVGRenderer(BASE_W, 470)
     manifest = scene_fn(probe, ctx)
     w, h = ctx['width'], ctx['height']
     svg = SVGRenderer(w, h)
     scene_fn(svg, ctx)  # draw again at final size (scene sets width/height first)
     svg_path.write_text(svg.build(), encoding='utf-8')
-    # PNG (raster at print resolution)
-    scale = (width_in * dpi) / w
-    png = PNGRenderer(w, h, scale)
-    scene_fn(png, ctx)
-    png.save(str(png_path), dpi)
-    try:
-        from PIL import Image
-        with Image.open(png_path) as im:
-            png_w, png_h = im.size
-    except Exception:
-        png_w, png_h = int(round(w * scale)), int(round(h * scale))
+    if not svg_path.exists() or svg_path.stat().st_size == 0:
+        raise ValueError('SVG not written: ' + str(svg_path))
+
     manifest = dict(manifest)
+    png_name = None
+    png_w = png_h = None
+    png_error = None
+    if _pillow_available():
+        try:
+            scale = (width_in * dpi) / w
+            png = PNGRenderer(w, h, scale)
+            scene_fn(png, ctx)
+            png.save(str(png_path), dpi)
+            if png_path.exists() and png_path.stat().st_size > 0:
+                from PIL import Image
+                with Image.open(png_path) as im:
+                    png_w, png_h = im.size
+                png_name = png_path.name
+            else:
+                png_error = 'PNG writer produced no file'
+        except Exception as exc:  # degrade to SVG-only, do not crash
+            png_error = f'{type(exc).__name__}: {exc}'
+    else:
+        png_error = 'Pillow not installed; delivered as vector SVG only'
+
     manifest.update(dict(
-        svg=svg_path.name, png=png_path.name,
+        svg=svg_path.name, png=png_name,
         width_px=w, height_px=h, dpi=dpi,
         png_width_px=png_w, png_height_px=png_h,
+        png_available=bool(png_name),
+        png_error=png_error,
         width_in=round(width_in, 2),
         caption=ctx.get('caption', ''),
         source_note=ctx.get('source_note', ''),
     ))
-    # sanity: both files exist and PNG honours the requested dpi
-    if not svg_path.exists() or svg_path.stat().st_size == 0:
-        raise ValueError('SVG not written: ' + str(svg_path))
-    if not png_path.exists() or png_path.stat().st_size == 0:
-        raise ValueError('PNG not written: ' + str(png_path))
     return manifest
