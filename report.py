@@ -196,10 +196,9 @@ def render(out, cfg, info, summaries, warnings, categorical=None,
             data += [fmt(s[k]) for k in ('n', 'missing', 'mean', 'sd', 'min', 'q1',
                                          'median', 'q3', 'max', 'skewness')]
             text.append('|' + '|'.join(data + [str(len(s['flagged_rows']))]) + '|')
-        if ss[0]['n']:
-            filename = f'distribution_{i}.svg'
-            chart(out / filename, ss)
-            text += ['', f'![{escape(col)}]({filename})']
+        # The distribution figure for this column is produced by the figure engine
+        # (fig_NN_hist_*.{svg,png}); see figure_manifest.json. Do not plot a second,
+        # differently-styled copy here.
     if categorical:
         text += ['', '## 分类频数', '']
         for summary in categorical:
@@ -265,25 +264,16 @@ def render(out, cfg, info, summaries, warnings, categorical=None,
                                              pfmt(c['p_value']), cell(c['ci95'])]) + '|')
             text += ['', '> ' + m['note']]
     for i, spec in enumerate(cfg.get('charts', []), 1):
-        kind = spec.get('kind')
-        if kind == 'scatter':
-            filename = f'scatter_{i}.svg'
-            scatter_chart(out / filename, rows, spec['x'], spec['y'],
-                          spec.get('group'), bool(spec.get('trend', False)))
-            text += ['', f'![scatter {escape(spec["x"])} {escape(spec["y"])}]({filename})']
-        elif kind == 'bar':
-            field = spec['field']
-            summary = next((s for s in categorical if s['field'] == field), None)
-            if summary is None:
-                text += ['', f'> 柱状图跳过：{escape(field)} 未在 categorical 中定义。']
-                continue
-            filename = f'bar_{i}.svg'
-            bar_chart(out / filename, summary)
-            text += ['', f'![bar {escape(field)}]({filename})']
-        elif kind not in {'distribution', None}:
-            # box/line/ecdf/heatmap/qq/hist 等发表级图型由 viz.py 统一渲染并记入
-            # figure_manifest.json / figures_report.md；此处不重复绘制，跳过即可。
-            continue
+        # All figures are produced by viz/figures as fig_NN_*.svg + fig_NN_*.png and
+        # recorded in figure_manifest.json. Drawing a second, differently-styled set
+        # here would ship two contradicting versions of the same chart, so this
+        # report only cross-references the manifest instead of re-plotting.
+        continue
+    if cfg.get('charts'):
+        text += ['', '## 图件', '',
+                 '本案例的全部图件由 figure engine 生成，逐图清单（类型、轴标题+单位、刻度、'
+                 '图例、误差线、色标、图注、导出尺寸）见 `figure_manifest.json`，'
+                 '带内嵌预览的报告见 `figures_report.md`。']
     text += ['', '## 复现与核对', '',
              '在输出目录运行 `python run.py verify .` 可重新核对清洗表、统计、检验、模型、图表与报告哈希。',
              '`raw.json` 保存导入行，`changes.json` 保存字段规范化和缺失记录，`quality.json` 保存筛选与重复敏感性。',
