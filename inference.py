@@ -374,12 +374,7 @@ def group_test(rows, field, by, method='auto'):
     return result
 
 
-def categorical_summary(rows, fields):
-    out = []
-    for field in fields:
-        bucket = defaultdict(list)
-        for row in rows:
-            label = '(missing)' if row[field] is None else str(row[field])
+def categorical_summary(rows, fields):row[field])
             bucket[label].append(row['_row'])
         levels = [{'value': label, 'count': len(ids), 'rows': ids}
                   for label, ids in sorted(bucket.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
