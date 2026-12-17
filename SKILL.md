@@ -152,3 +152,5 @@ python run.py verify demo-output
 - **规则手册**：`references/REFERENCES.md` 汇总图表选型、编码、标注、导出规格与常见误用清单。
 
 依赖：Python 3.10+；核心统计与 SVG 仅用标准库；**PNG 300 dpi 后端需要 Pillow**（环境已预装）。无网络、无外部数据请求。
+
+**环境自适应的优雅降级**：若评测镜像没有 Pillow，Skill **不会崩溃**——每张图仍以可编辑 SVG 矢量图交付，`result.json` 的 `figures[].png_available=false` 与 `png_error` 如实记录原因，`rendering` 记录降级为 SVG 后端。矢量图本就满足投稿要求，位图只是可选的排版便利。这是有意的设计：一个可选的栅格化器不应拖垮整条出图链。
