@@ -28,10 +28,11 @@ python run.py verify demo-output
 ## 核心能力
 
 - **智能选型**：连续→直方图+ECDF；分组连续→箱线；双连续→散点+OLS；单类别→计数条形；有序→折线；矩阵→热图；正态性→Q-Q。每张图都有 `rationale`。
-- **诚实编码**：位置/长度编码数值；Okabe-Ito 色盲友好调色板 + marker 形状双编码（灰度可辨）；热图顺序色标并标注 -1..+1。
-- **标注齐全**：轴标题带单位、刻度取整、图例映射、误差线定义（Tukey 须 + 均值三角）、色标范围、样本量 n、图注全部落入 `figure_manifest.json`。
+- **诚实编码**：位置/长度编码数值；Okabe-Ito 色盲友好调色板 + marker 形状双编码（灰度可辨）；相关矩阵用发散色带（蓝=负/白=0/红=正）并标注 -1..+1，量级用顺序色带。
+- **标注齐全**：轴标题带单位、刻度取整、图例映射（符号与图内一致）、误差线定义（Tukey 须 + 均值三角）、色标范围、样本量 n、图注全部落入 `figure_manifest.json`。
+- **显著性有据**：分组箱线图的两两显著性括号来自真实事后检验（Welch/Mann-Whitney，Holm 校正），只有真实 p 值才画星号，并记录检验名与阈值。
 - **双格式导出**：每张图同时出**可编辑 SVG 矢量图**与 **300 dpi / 3.5 in PNG**；两后端渲染同一场景，逐元素一致。
-- **可复核**：`run.py verify` 从 `clean.csv` 重算统计、重渲染全部矢量图并逐字节对照，确认每张 PNG 存在且非空。
+- **可复核**：`run.py verify` 从 `clean.csv` 重算统计、重渲染全部矢量图并逐字节对照，确认每张 PNG 存在且非空；`reconcile.py` 对每张图声明的视觉元素逐项回算（单位/n/刻度/四分位数/星号/色标/OLS 系数/ECDF 系列/Q-Q 点数），结果写进 `figure_verification.md` 与 `result.json.figure_verification`。
 
 ## 目录
 
@@ -42,7 +43,8 @@ run_case.py               一键契约入口（读 case.json → 出图 → 映�
 figures.py                图表选型 + 8 类图场景 + 双后端构建 + manifest
 figurelib.py              SVG/PNG 双后端绘图原语（调色板、刻度、色带）
 viz.py                    分析结果 → 图件规格 → 批渲染 → figure_manifest / figures_report
-analysis.py / inference.py  描述统计 / 相关 / 组间检验 / OLS
+reconcile.py              逐元素与源数据核对（每张图声明的视觉元素回算比较）
+analysis.py / inference.py  描述统计 / 相关 / 组间检验 / 两两事后检验（Holm）/ OLS
 sources.py                只读、显式字段映射的数据导入
 contract.py               从 case 读 output_contract，all_present 实算
 example/                  自包含合成示例（measure.csv + plan）
