@@ -1,0 +1,11 @@
+{
+  "case_id": "demo-only",
+  "source": {"path": "measure.csv"},
+  "map": {"batch":"lot", "signal":"reading", "time":"elapsed"},
+  "numeric": ["signal", "time"],
+  "units": {"signal":"mV", "time":"s"},
+  "required": ["batch"],
+  "group": "batch",
+  "missing": ["NA"],
+  "dedup": false
+}
