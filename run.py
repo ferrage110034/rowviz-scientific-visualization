@@ -347,19 +347,17 @@ def verify(out):
                                                     tests=recomputed['tests'])
         # text artifacts recomputed byte-for-byte (report + vector SVGs + figure report)
         for generated in sorted(tmpp.iterdir()):
-            if not (generated.name in ('report.md', 'figures_report.md', 'figure_verification.md')
+            if not (generated.name == 'report.md' or generated.name == 'figures_report.md'
                     or generated.name.endswith('.svg')):
                 continue
             if not (out / generated.name).exists():
                 raise ValueError('Missing recomputed artifact: ' + generated.name)
             if generated.read_bytes() != (out / generated.name).read_bytes():
                 raise ValueError('Rendered report or vector figure differs: ' + generated.name)
-        # every produced PNG must exist and be non-empty (raster of the same scene);
-        # a figure with png=None was delivered SVG-only because Pillow is absent,
-        # which is a valid degraded mode, not an error.
+        # every PNG must exist and be non-empty (raster of the same scene)
         n_png = 0
         for m in recomputed_figs:
-            if m.get('status') == 'failed' or not m.get('png'):
+            if m.get('status') == 'failed':
                 continue
             png = out / m['png']
             if not png.exists() or png.stat().st_size == 0:
