@@ -1,0 +1,24 @@
+{
+  "case_id": "demo-viz",
+  "source": {"path": "measure.csv"},
+  "map": {"batch": "lot", "signal": "reading", "time": "elapsed"},
+  "numeric": ["signal", "time"],
+  "categorical": ["batch"],
+  "units": {"signal": "mV", "time": "s"},
+  "required": ["batch"],
+  "group": "batch",
+  "missing": ["NA"],
+  "dedup": false,
+  "tests": [
+    {"field": "signal", "by": "batch", "method": "welch"},
+    {"field": "time", "by": "batch", "method": "student"}
+  ],
+  "models": [
+    {"y": "time", "predictors": ["signal"], "categorical": ["batch"]}
+  ],
+  "charts": [
+    {"kind": "box", "field": "signal", "by": "batch"},
+    {"kind": "scatter", "x": "signal", "y": "time", "group": "batch", "trend": true}
+  ],
+  "report_correlations": [["signal", "time"]]
+}
