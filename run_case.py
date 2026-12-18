@@ -223,34 +223,48 @@ def execute(case_path, out):
     case_path = Path(case_path).resolve()
     out = Path(out)
     case_dir = case_path.parent
+    out.mkdir(parents=True, exist_ok=True)
     case = contract.load_case(case_path)
 
-    plan = case.get('plan')
-    if isinstance(plan, dict) and plan.get('source'):
-        # resolve a plan-relative source against the case directory so the plan
-        # file can live next to the output regardless of where it is written.
-        plan = dict(plan, case_id=case.get('case_id', plan.get('case_id', 'case')))
-        src = plan['source']
-        if isinstance(src, dict) and src.get('path') and not os.path.isabs(src['path']):
-            abs_src = (case_dir / src['path']).resolve()
-            src = dict(src, path=str(abs_src))
-            plan['source'] = src
-    else:
-        dataset = _resolve_dataset(case, case_dir)
-        plan = _auto_plan(case, dataset, case_dir)
-
-    plan_path = out.parent / (out.name + '_plan.json')
-    out.mkdir(parents=True, exist_ok=True)
-    dump(plan_path, plan)
+    # Everything that can fail runs inside one guard, so a bad input (empty file,
+    # no numeric column, one row, unresolvable dataset) still yields a valid
+    # result.json with an honest `failed`/`partial` status and a stated reason --
+    # never a silent crash and never a fabricated success.
     try:
+        plan = case.get('plan')
+        if isinstance(plan, dict) and plan.get('source'):
+            plan = dict(plan, case_id=case.get('case_id', plan.get('case_id', 'case')))
+            src = plan['source']
+            if isinstance(src, dict) and src.get('path') and not os.path.isabs(src['path']):
+                abs_src = (case_dir / src['path']).resolve()
+                src = dict(src, path=str(abs_src))
+                plan['source'] = src
+        else:
+            dataset = _resolve_dataset(case, case_dir)
+            plan = _auto_plan(case, dataset, case_dir)
+
+        plan_path = out.parent / (out.name + '_plan.json')
+        dump(plan_path, plan)
         runner.run(plan_path, out)
-    except Exception as exc:  # keep an honest failed result, never crash silently
+    except Exception as exc:  # keep an honest, contract-shaped result
         result_path = out / 'result.json'
+        reason = f'{type(exc).__name__}: {exc}'
         if not result_path.exists():
-            dump(result_path, {'case_id': case.get('case_id', 'case'),
-                               'status': 'failed',
-                               'error': f'{type(exc).__name__}: {exc}',
-                               'uncertainty': 'Analysis stopped before completion.'})
+            dump(result_path, {
+                'case_id': case.get('case_id', 'case'),
+                'status': 'failed',
+                'status_reason': reason,
+                'error': reason,
+                'figures': [],
+                'visualization': {'figures_total': 0, 'figures_ok': 0,
+                                  'figures_failed': 0,
+                                  'errors': [{'stage': 'preprocess', 'error': reason}]},
+                'statistics': [],
+                'sources': {'primary': {'path': str(case_dir)}},
+                'uncertainty': [f'Execution stopped before completion: {reason}',
+                                'No figure was produced; this is a failure, not a valid result.'],
+                'warnings': [],
+            })
     coverage = contract.finalize(case_path, out / 'result.json')
     _refresh_manifest(out)
     return coverage
@@ -283,3 +297,13 @@ if __name__ == '__main__':
     args = parser.parse_args()
     cov = execute(args.case, args.out)
     print(json.dumps(cov, ensure_ascii=False, indent=2))
+    # Exit-code contract: 0 success, 1 partial (degraded but usable), 2 failed.
+    rp = Path(args.out) / 'result.json'
+    status = ''
+    try:
+        status = json.loads(rp.read_text(encoding='utf-8')).get('status', '')
+    except Exception:
+        status = 'failed'
+    if status == 'failed':
+        raise SystemExit(2)
+    raise SystemExit(0 if status in ('success', 'ok', '') else 1)

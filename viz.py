@@ -77,7 +77,7 @@ def _qq_ctx(rows, field, unit):
     if sd > 0:
         for i, v in enumerate(vals, 1):
             pts.append({'theoretical': norm_ppf((i - 0.5) / n) * sd + mean, 'sample': v})
-    return {'points': pts, 'field': field, 'unit': unit or '', 'n': n,
+    return {'points': pts,
             'caption': f'Normal Q-Q for {field}; n={n}. Points on the dashed diagonal imply approximate normality.',
             'source_note': f'standardised sample quantiles of "{field}"'}
 
@@ -134,7 +134,6 @@ def _scatter_ctx(rows, x, y, group, xu, yu, trend=True):
             'group': (r[group] if group else None)} for r in rows]
     return {'x_title': x, 'y_title': y, 'x_title_full': x + (f' ({xu})' if xu else ''),
             'y_title_full': y + (f' ({yu})' if yu else ''), 'points': pts,
-            'fields': [x, y], 'field': x, 'unit': xu or '',
             'group': group, 'trend': trend,
             'caption': f'{y} vs {x}' + (f' grouped by {group}' if group else '') +
                        '; each point is one row; dashed line is an OLS fit.',
@@ -152,9 +151,7 @@ def _ecdf_ctx(rows, fields, units):
     allv = [v for f in fields for r in rows for v in [r[f]] if v is not None]
     lo = min(allv) if allv else 0
     hi = max(allv) if allv else 1
-    return {'series': series, 'fields': list(fields),
-            'field': fields[0], 'unit': units.get(fields[0], ''),
-            'xlim': (lo, hi),
+    return {'series': series, 'xlim': (lo, hi),
             'x_title_full': fields[0] + (f' ({units.get(fields[0])})' if units.get(fields[0]) else ''),
             'caption': 'Empirical CDF; the y value at x is the fraction of rows <= x.',
             'source_note': 'cumulative distribution of numeric columns'}
@@ -257,7 +254,8 @@ def render_figures(out, cfg, clean, profile, stats, categorical, correlations,
     manifest = []
     diagnostics = {'figures_total': 0, 'figures_ok': 0, 'figures_failed': 0,
                    'errors': [], 'formats': {'svg': 0, 'png': 0},
-                   'chart_type_rationale': {}, 'dpi': 300}
+                   'chart_type_rationale': {}, 'dpi': 300,
+                   'palette_readability': fig.palette_readability(fig.CATEGORICAL[:6])}
     for idx, (stub, kind, ctx) in enumerate(plan, 1):
         safe = ''.join(ch if (ch.isalnum() or ch in '_-') else '_' for ch in stub)
         svg_name = f'fig_{idx:02d}_{safe}.svg'

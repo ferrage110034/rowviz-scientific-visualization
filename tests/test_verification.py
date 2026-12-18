@@ -3,11 +3,11 @@ post-hoc p-values, and element-level reconciliation against the source rows.
 
 Run with `python -m unittest tests.test_verification -v`.
 """
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
@@ -131,6 +131,45 @@ class ReadabilityTests(unittest.TestCase):
         """Two near-identical colours must fail the measured check, not be waved through."""
         r = figures.palette_readability(['#0072B2', '#0072B3'])
         self.assertFalse(r['grayscale_ok'] and r['cvd_ok'])
+
+
+class FailureHonestyTests(unittest.TestCase):
+    """A bad input must yield an honest failed result, never a silent crash."""
+
+    def _run(self, csv_text):
+        import os
+        import subprocess
+        from pathlib import Path
+        sys.path.insert(0, str(ROOT))
+        tmp = Path(tempfile.mkdtemp(prefix='rv-fail-'))
+        inp = tmp / 'in'; inp.mkdir()
+        (inp / 'data.csv').write_text(csv_text, encoding='utf-8')
+        (inp / 'case.json').write_text(
+            json.dumps({'case_id': 'edge', 'data': 'data.csv', 'group': 'g',
+                        'output_contract': {'required_fields': ['case_id', 'status',
+                                                               'figures', 'uncertainty']}}),
+            encoding='utf-8')
+        out = tmp / 'out'
+        r = subprocess.run([sys.executable, 'run_case.py', '--case',
+                            str(inp / 'case.json'), '--out', str(out)],
+                           cwd=str(ROOT), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace')
+        res = {}
+        if (out / 'result.json').exists():
+            res = json.loads((out / 'result.json').read_text(encoding='utf-8'))
+        return r.returncode, res
+
+    def test_empty_file_is_honest_failure(self):
+        rc, res = self._run('a,b,g\n')
+        self.assertEqual(rc, 2)
+        self.assertEqual(res.get('status'), 'failed')
+        self.assertTrue(res.get('uncertainty'))
+        self.assertTrue(res.get('contract_coverage', {}).get('all_present'))  # fields present, values honest
+
+    def test_no_numeric_column_is_honest_failure(self):
+        rc, res = self._run('x,y\nfoo,bar\nbaz,qux\n')
+        self.assertEqual(rc, 2)
+        self.assertEqual(res.get('status'), 'failed')
 
 
 if __name__ == '__main__':
