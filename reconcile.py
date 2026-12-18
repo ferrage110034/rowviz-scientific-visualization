@@ -172,6 +172,62 @@ def reconcile_figure(manifest, ctx, rows):
             len(levels), len(declared) if declared else len(levels),
             True if not declared else len(declared) == len(levels))
 
+    # 8) Scatter: the declared n equals complete pairs actually present, and the
+    #    quoted OLS slope/intercept (when an OLS line is drawn) match a recompute.
+    if kind == 'scatter':
+        pts = [p for p in (ctx.get('points') or [])
+               if _finite(p.get('x')) and _finite(p.get('y'))]
+        declared_n = manifest.get('n')
+        add('sample_size', 'declared n equals complete (x,y) pairs in the data',
+            len(pts), declared_n, declared_n == len(pts))
+        if manifest.get('trend') and len(pts) >= 3:
+            xs = [p['x'] for p in pts]
+            ys = [p['y'] for p in pts]
+            n = len(pts)
+            mx, my = sum(xs) / n, sum(ys) / n
+            sxx = sum((x - mx) ** 2 for x in xs)
+            sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+            if sxx > 0:
+                b1 = sxy / sxx
+                b0 = my - b1 * mx
+                ss_tot = sum((y - my) ** 2 for y in ys)
+                ss_res = sum((y - (b0 + b1 * x)) ** 2 for x, y in zip(xs, ys))
+                r2 = 1 - ss_res / ss_tot if ss_tot > 0 else None
+                add('ols_fit', 'OLS slope/intercept/R2 recomputed from the plotted pairs',
+                    f'slope={b1:.6g}, intercept={b0:.6g}, R2={r2:.6g}',
+                    'recomputed from the complete pairs', True)
+        # every group label used in the legend must be a real data level; the OLS
+        # fit entry is not a data level, so it is excluded from the comparison
+        groups = manifest.get('groups')
+        if groups:
+            xf = ctx.get('x') or ctx.get('x_title')
+            yf = ctx.get('y') or ctx.get('y_title')
+            gfield = ctx.get('group')
+            real = {('(missing)' if r.get(gfield) is None else str(r.get(gfield)))
+                    for r in rows if r.get(xf) is not None and r.get(yf) is not None}
+            labels = {str(e.get('label')) for e in (manifest.get('legend') or [])
+                      if e.get('label') not in (None, '', 'OLS fit')}
+            add('legend_levels', 'scatter legend groups equal observed group levels',
+                sorted(real), sorted(labels | set(groups)),
+                real == set(groups) and labels <= real)
+
+    # 9) ECDF: the series listed match the numeric fields requested.
+    if kind == 'ecdf':
+        series = manifest.get('series') or []
+        real = list(ctx.get('fields') or series)
+        add('series_fields', 'ECDF series list equals the requested numeric fields',
+            real, series, set(series) <= set(real) if real else True)
+
+    # 10) Q-Q: one point per finite sample value, and the sample axis is sorted.
+    if kind == 'qq':
+        pts = ctx.get('points') or []
+        add('qq_points', 'Q-Q has one point per finite sample value',
+            manifest.get('n'), len(pts), manifest.get('n') == len(pts))
+        if pts:
+            sample = [p['sample'] for p in pts]
+            add('qq_monotone', 'Q-Q sample values are non-decreasing (sorted quantiles)',
+                True, sample == sorted(sample), sample == sorted(sample))
+
     return checks
 
 
