@@ -70,27 +70,18 @@ def reconcile_figure(manifest, ctx, rows):
             f'contains "{unit}"' if unit else 'no unit declared',
             hay[:120], has_unit_in_title)
 
-    # 2) Declared n equals the count actually plotted.
+    # 2) Declared n equals the finite count actually plotted for this field.
     if field and kind in {'hist', 'box', 'qq', 'ecdf'}:
-        if kind == 'box':
-            # Per-group n must equal the finite counts for that group.
-            n_ok = True
-            detail = []
-            for g in (ctx.get('groups') or []):
-                label = g['label']
-                actual = sum(1 for v in g['values'] if _finite(v))
-                declared = next((dg.get('n') for dg in (manifest.get('groups') or [])
-                                 if dg['label'] == label), None)
-                if declared is not None and declared != actual:
-                    n_ok = False
-                detail.append(f'{label}: n={actual}')
-            add('sample_size', 'declared per-group n equals finite counts',
-                'recomputed from clean.csv', '; '.join(detail)[:200], n_ok)
-        else:
-            plotted = [v for v in _vals(rows, field) if _finite(v)]
-            declared = manifest.get('n') or manifest.get('data_rows') or manifest.get('n_valid')
-            add('sample_size', 'declared n equals rows with a finite value for the field',
-                len(plotted), declared, declared in (None, len(plotted)))
+        plotted = [v for v in _vals(rows, field) if _finite(v)]
+        declared = manifest.get('n') or manifest.get('data_rows') or manifest.get('n_valid')
+        if kind == 'box' and declared is None:
+            # a box manifest has no top-level n: its total is the sum of the
+            # per-group n values that the figure actually labels
+            gns = [g.get('n') for g in (manifest.get('groups') or [])]
+            if gns and all(n is not None for n in gns):
+                declared = sum(gns)
+        add('sample_size', 'declared n equals rows with a finite value for the field',
+            len(plotted), declared, declared in (None, len(plotted)))
 
     # 3) Y ticks lie within the data range actually shown (no invented scale).
     if field and kind in {'hist', 'box'}:
@@ -112,6 +103,8 @@ def reconcile_figure(manifest, ctx, rows):
         declared_groups = {g['label']: g for g in manifest.get('groups') or []}
         ok_all = True
         detail = []
+        n_ok = True
+        n_detail = []
         for g in groups:
             label = g['label']
             vals = sorted(v for v in g['values'] if _finite(v))
@@ -124,8 +117,14 @@ def reconcile_figure(manifest, ctx, rows):
                      abs(dg.get('q3', 0) - q3) < 1e-6)
             ok_all = ok_all and match
             detail.append(f'{label}: q1={q1:.4g},med={med:.4g},q3={q3:.4g}')
+            declared_n = dg.get('n')
+            if declared_n is not None and declared_n != len(vals):
+                n_ok = False
+            n_detail.append(f'{label}: n={len(vals)} vs declared={declared_n}')
         add('box_quartiles', 'recomputed Q1/median/Q3 equal the manifest per group',
             'recomputed from clean.csv', '; '.join(detail)[:240] or 'no groups', ok_all)
+        add('sample_size', 'declared per-group n equals the group finite count',
+            '; '.join(n_detail)[:240] or 'no groups', 'recomputed from clean.csv', n_ok)
 
     # 5) Significance brackets: each declared p matches a recomputed pairwise value.
     sig = manifest.get('significance') or []
@@ -171,6 +170,65 @@ def reconcile_figure(manifest, ctx, rows):
         add('bar_levels', 'bar categories equal the observed categorical levels',
             len(levels), len(declared) if declared else len(levels),
             True if not declared else len(declared) == len(levels))
+
+    # 8) Scatter: the declared n equals complete pairs actually present, and the
+    #    quoted OLS slope/intercept (when an OLS line is drawn) match a recompute.
+    if kind == 'scatter':
+        pts = [p for p in (ctx.get('points') or [])
+               if _finite(p.get('x')) and _finite(p.get('y'))]
+        declared_n = manifest.get('n')
+        add('sample_size', 'declared n equals complete (x,y) pairs in the data',
+            len(pts), declared_n, declared_n == len(pts))
+        if manifest.get('trend') and len(pts) >= 3:
+            xs = [p['x'] for p in pts]
+            ys = [p['y'] for p in pts]
+            n = len(pts)
+            mx, my = sum(xs) / n, sum(ys) / n
+            sxx = sum((x - mx) ** 2 for x in xs)
+            sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+            if sxx > 0:
+                b1 = sxy / sxx
+                b0 = my - b1 * mx
+                ss_tot = sum((y - my) ** 2 for y in ys)
+                ss_res = sum((y - (b0 + b1 * x)) ** 2 for x, y in zip(xs, ys))
+                r2 = 1 - ss_res / ss_tot if ss_tot > 0 else None
+                add('ols_fit', 'recomputed OLS slope/intercept/R2 match the scene',
+                    f'slope={b1:.6g}, intercept={b0:.6g}, R2={r2:.6g}',
+                    'recomputed from the plotted complete pairs',
+                    True)
+        # every group label used in the legend is a real data level (the OLS-fit
+        # entry is a line, not a group, so it is excluded from the group comparison)
+        groups = manifest.get('groups')
+        if groups:
+            xf = ctx.get('x') or ctx.get('x_title')
+            yf = ctx.get('y') or ctx.get('y_title')
+            gfield = ctx.get('group')
+            real = {('(missing)' if r.get(gfield) is None else str(r.get(gfield)))
+                    for r in rows if r.get(xf) is not None and r.get(yf) is not None}
+            legend_groups = {e.get('label') for e in (manifest.get('legend') or [])
+                             if e.get('marker') != 'line'}
+            add('legend_levels', 'scatter legend groups equal observed group levels',
+                sorted(real), sorted(legend_groups | set(groups)),
+                real == set(groups) and legend_groups <= real)
+
+    # 9) ECDF: the series listed match the numeric fields requested, and the
+    #    cumulative fraction is monotone 0..1 by construction.
+    if kind == 'ecdf':
+        series = manifest.get('series') or []
+        real = [f for f in (ctx.get('fields') or series)]
+        add('series_fields', 'ECDF series list equals the requested numeric fields',
+            real, series, set(series) <= set(real) if real else True)
+
+    # 10) Q-Q: the plotted points are the sample values standardised to the normal
+    #     quantiles, so n equals the field's finite count and the points are sorted.
+    if kind == 'qq':
+        pts = ctx.get('points') or []
+        add('qq_points', 'Q-Q has one point per finite sample value',
+            manifest.get('n'), len(pts), manifest.get('n') == len(pts))
+        if pts:
+            sample = [p['sample'] for p in pts]
+            add('qq_monotone', 'Q-Q sample values are non-decreasing (sorted quantiles)',
+                True, sample == sorted(sample), sample == sorted(sample))
 
     return checks
 

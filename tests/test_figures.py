@@ -135,6 +135,30 @@ class TestManifestCompleteness(unittest.TestCase):
             self.assertIn('rationale', m)
             self.assertTrue(m['rationale'])
 
+    def test_element_reconciliation_covers_every_kind(self):
+        """Every rendered figure carries element checks and they all agree with data."""
+        import reconcile
+        tmp = Path(tempfile.mkdtemp(prefix='rowviz-recon-'))
+        rows = _clean_rows()
+        cfg = {'numeric': ['signal', 'time'], 'categorical': ['batch'], 'group': 'batch',
+               'units': {'signal': 'mV', 'time': 's'}}
+        stats = [{'field': 'signal'}, {'field': 'time'}]
+        categorical = [{'field': 'batch', 'distinct': 2, 'n': 6,
+                        'levels': [{'label': 'A', 'count': 3}, {'label': 'B', 'count': 3}]}]
+        correlations = [{'x': 'signal', 'y': 'time', 'pearson_r': 0.98}]
+        manifest, diag = viz.render_figures(tmp, cfg, rows, {}, stats, categorical,
+                                            correlations, 'case-recon')
+        self.assertEqual(diag['figures_failed'], 0)
+        kinds = {m['kind'] for m in manifest}
+        self.assertTrue({'hist', 'qq', 'box', 'scatter', 'ecdf', 'heatmap'} <= kinds,
+                        'expected a broad set of kinds in the manifest')
+        for m in manifest:
+            ec = m.get('element_checks') or []
+            self.assertGreater(len(ec), 0, f"no element checks for {m.get('kind')}")
+            self.assertTrue(reconcile.summarize(ec)['ok'],
+                            f"element check failed for {m.get('kind')}: {ec}")
+            self.assertTrue(m.get('element_ok'), f"element_ok false for {m.get('kind')}")
+
 
 if __name__ == '__main__':
     unittest.main()
